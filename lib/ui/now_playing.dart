@@ -133,17 +133,46 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     if (_fullscreen) _pokeFsControls();
   }
 
+  // اتجاه ملء الشاشة بيتبع شكل الفيديو نفسه: الطولي يفضل عمودي والعرضي
+  // يدوّر أفقي، والمستخدم يقدر يقلبه يدويًا بزر التدوير في التحكمات.
+  bool _fsPortrait = false;
+
+  Future<void> _applyFsOrientation() {
+    return SystemChrome.setPreferredOrientations(
+      _fsPortrait
+          ? const [DeviceOrientation.portraitUp]
+          : const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ],
+    );
+  }
+
   Future<void> _enterFullscreen() async {
+    // القرار من أبعاد الفيديو الحقيقية في حالة المشغّل (media_kit
+    // PlayerState.width/height، متحقق منها في مصدر الحزمة)؛ لو لسه مش
+    // معروفة وقت الدخول بنقع على اتجاه الجهاز الحالي.
+    final ctrl = ref.read(playerProvider);
+    final w = ctrl.player.state.width;
+    final h = ctrl.player.state.height;
+    if (w != null && h != null && w > 0 && h > 0) {
+      _fsPortrait = h > w;
+    } else {
+      _fsPortrait = MediaQuery.of(context).orientation == Orientation.portrait;
+    }
     setState(() {
       _fullscreen = true;
       _fsControls = false;
     });
-    // إخفاء كامل لواجهة النظام (شريط الحالة والتنقّل) + قفل أفقي.
+    // إخفاء كامل لواجهة النظام (شريط الحالة والتنقّل).
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    await SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    await _applyFsOrientation();
+  }
+
+  Future<void> _toggleFsOrientation() async {
+    setState(() => _fsPortrait = !_fsPortrait);
+    await _applyFsOrientation();
+    _pokeFsControls();
   }
 
   Future<void> _exitFullscreen() async {
@@ -229,24 +258,34 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                 textDirection: TextDirection.ltr,
                 child: Stack(
                   children: [
+                    // الشريط العلوي: زر الخروج فوق على الطرف (هو طريق
+                    // الرجوع وبيفضل فوق في العمودي والأفقي)، وجنبه على
+                    // الطرف التاني التدوير اليدوي والملاءمة.
                     Positioned(
                       top: 12,
+                      left: 12,
                       right: 12,
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          GlassIconButton(
-                            icon: Icons.aspect_ratio_rounded,
-                            size: 46,
-                            iconSize: 24,
-                            onPressed: () => _cycleFit(s),
-                          ),
-                          const SizedBox(width: 10),
                           GlassIconButton(
                             icon: Icons.fullscreen_exit_rounded,
                             size: 46,
                             iconSize: 26,
                             onPressed: _exitFullscreen,
+                          ),
+                          const Spacer(),
+                          GlassIconButton(
+                            icon: Icons.screen_rotation_rounded,
+                            size: 46,
+                            iconSize: 24,
+                            onPressed: _toggleFsOrientation,
+                          ),
+                          const SizedBox(width: 10),
+                          GlassIconButton(
+                            icon: Icons.aspect_ratio_rounded,
+                            size: 46,
+                            iconSize: 24,
+                            onPressed: () => _cycleFit(s),
                           ),
                         ],
                       ),
