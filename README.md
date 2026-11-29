@@ -1,65 +1,107 @@
-# Shaghal - شغّل (Android)
+# شغّل – Shaghal (نسخة أندرويد)
 
-Android port of [Shaghal](https://github.com/UserJoo9/Shaghal), the Liquid
-Glass audio/video player, downloader and converter originally built for
-iPhone with Flutter (MIT, © Youssef Alkhodary). The UI, themes, backgrounds
-and app icon are unchanged from the original; only the platform layer was
-adapted:
+**شغّل** هو مشغّل صوت وفيديو ومنزّل ومحوّل ملفات وسائط، بواجهة زجاجية أنيقة (Liquid Glass) وثيمات داكنة وفاتحة، ويدعم العربية والإنجليزية دعمًا كاملًا مع اتجاه RTL.
 
-- **Same Dart code** — the whole `lib/` tree (library, player, downloader,
-  converter, glass UI, dark/light/system themes) is the original code.
-- **Glass** — `liquid_design` falls back to its frosted-blur rendering on
-  Android, visually matching the iOS glass surfaces.
-- **Share queue** — the iOS Share Extension is replaced by Android
-  `ACTION_SEND` / `ACTION_SEND_MULTIPLE` text intents, forwarded by
-  `MainActivity` over the exact same MethodChannel
-  (`com.yalkhodary.shaghal/native`), so links shared from YouTube, TikTok,
-  Instagram or a browser queue up the same way.
-- **Muxing / audio extraction** — the iOS AVFoundation bridge calls run
-  through FFmpegKit on Android (see `lib/services/native_bridge.dart`).
-- **Background playback** — `audio_service` with a media-playback
-  foreground service; `MainActivity` extends `AudioServiceActivity`.
+هذا المستودع هو **نسخة أندرويد (Android Port)** من تطبيق «شغّل» الأصلي الذي صُمّم للآيفون، وقد نُقلت كما هي: نفس الواجهة، ونفس الثيمات، ونفس الخلفيات الزجاجية، ونفس الأيقونة الأصلية — لم يتغيّر إلا ما يلزم لتشغيل التطبيق على أندرويد.
 
-## Identity
+---
 
-- applicationId: `com.ahmed.shaghal`
-- App label: `Shaghal - شغّل`
-- Version: 1.0.0+1
+## ما هو التطبيق؟
 
-## Build
+«شغّل» تطبيق وسائط متكامل مبني بـ Flutter (لغة Dart)، يجمع في مكان واحد:
 
-The Android scaffold is **generated**, not committed (same approach as the
-upstream project's `setup.sh`):
+- **مشغّلًا** للصوت والفيديو يشغّل تقريبًا أي صيغة تخطر على بالك — بما فيها الصيغ الصعبة التي لا تشغّلها المشغّلات العادية — لأنه يعتمد على محرك libmpv/FFmpeg عبر مكتبة `media_kit`.
+- **منزّلًا** يسمح بتنزيل الفيديو والصوت من الروابط (ومنها YouTube) وبجودات مختلفة، مع متصفح داخلي وإمكانية استقبال الروابط المشتركة من التطبيقات الأخرى.
+- **محوّلًا جماعيًا (Batch Converter)** يحوّل ملفات الصوت والفيديو بين الصيغ المختلفة ويستخرج الصوت من الفيديو.
+- **مكتبة وسائط** منظّمة تلقائيًا على هيئة مجلد لكل فنان، مع عرض أغلفة الأعمال الفنية وبيانات الملفات.
+
+## المميزات
+
+- **تشغيل شبه شامل للصيغ** عبر libmpv/FFmpeg:
+  - صوت: MP3، M4A، AAC، WAV، FLAC، OGG، OPUS، WMA، AIFF، APE، ALAC، AC3، DTS وغيرها.
+  - فيديو: MP4، MKV، MOV، AVI، WebM، WMV، FLV، TS، ‏3GP، MPG/MPEG، RMVB، MXF وغيرها.
+- **مكتبة منظّمة بمجلد لكل فنان**، مع مسح تلقائي لوسائط الجهاز واستيراد يدوي للملفات والمجلدات.
+- **تنزيل** من الروابط المباشرة ومن YouTube (فيديو أو صوت فقط)، ودعم تنزيل بث HLS، وقائمة تنزيلات تُدار من داخل التطبيق.
+- **متصفح داخلي** للوصول إلى مواقع الفيديو وتنزيل ما تريد منها دون مغادرة التطبيق.
+- **المشاركة إلى التطبيق**: شارك أي رابط فيديو من YouTube أو TikTok أو Instagram أو المتصفح إلى «شغّل» فيُضاف إلى قائمة التنزيل مباشرة.
+- **محوّل دفعات** عبر FFmpeg: تحويل الصوت (مثل MP3 وFLAC وWAV) والفيديو (مثل MP4) واستخراج المسار الصوتي من الفيديو.
+- **تشغيل في الخلفية** مع عناصر تحكم من الإشعارات (عبر `audio_service` وخدمة أمامية لتشغيل الوسائط).
+- **واجهة زجاجية (Liquid Glass)** بمستويي Clear وRegular؛ وعلى أندرويد تُقدَّم بتأثير ضبابي مُجمّد (Frosted Blur) مطابق بصريًا لزجاج iOS.
+- **الثيمات**: داكن (بخلفية سوداء نقية) / فاتح / حسب نظام الجهاز، بلون أساسي أزرق.
+- **العربية والإنجليزية** مع دعم كامل لاتجاه RTL.
+- **صور مصغّرة للفيديو** تُستخرج تلقائيًا عبر FFmpeg.
+- **صفحة قانونية** داخل التطبيق توضّح الترخيص ونِسَب العمل لأصحابه.
+
+## لقطات الشاشة
+
+ستُضاف لقطات شاشة من نسخة أندرويد قريبًا.
+
+## التحميل والتثبيت
+
+1. افتح صفحة **[الإصدارات (Releases)](https://github.com/ahmedking2005/Shaghal-Android/releases)**.
+2. حمّل من الإصدار **[v1.0.0](https://github.com/ahmedking2005/Shaghal-Android/releases/tag/v1.0.0)** ملف **`Shaghal.apk`**.
+3. ثبّت الملف على هاتفك (قد تحتاج للسماح بالتثبيت من المتصفح أو مدير الملفات عند أول مرة).
+
+**متطلبات التشغيل:** أندرويد 7.0 فأحدث (minSdk 24)، ومعالج بمعمارية arm64-v8a (وهي معمارية الغالبية العظمى من الهواتف الحديثة).
+
+### أي إصدار أختار؟
+
+- **v1.0.0 (موصى به):** النسخة الرسمية الخفيفة — معمارية arm64-v8a فقط، حجمها 77.6 MB، وموقّعة **بمفتاح إصدار ثابت**، أي أن التحديثات القادمة ستُثبّت فوقها دون الحاجة لحذف التطبيق.
+- **إصدارات build الأقدم (من CI):** بنايات تجريبية تلقائية من GitHub Actions؛ منها نسخ شاملة لكل المعماريات (أكبر حجمًا، نحو 281 MB) ونسخة مقسّمة حسب المعمارية. تُركت للتوثيق والتجربة، ولا يُنصح بها للاستخدام اليومي.
+
+## الأصل والمصدر
+
+- المشروع الأصلي: **[Shaghal](https://github.com/UserJoo9/Shaghal)** من تطوير **Youssef Alkhodary**، وهو مشروع مفتوح المصدر منشور بترخيص MIT، صُمّم أصلًا للآيفون بـ Flutter.
+- هذا المستودع (**Shaghal-Android**) هو نقل (Port) لذلك الكود إلى أندرويد بأمر ومتابعة أحمد ([ahmedking2005](https://github.com/ahmedking2005))، مع الحفاظ الكامل على واجهة التطبيق وثيماته وخلفياته وأيقونته الأصلية.
+
+## ما الذي تغيّر في نسخة أندرويد؟
+
+كود Dart الأصلي (مجلد `lib/` كاملًا: المكتبة والمشغّل والمنزّل والمحوّل والواجهة الزجاجية والثيمات) **لم يتغيّر**؛ التعديلات محصورة في طبقة النظام:
+
+- **المشاركة:** إضافة مشاركة iOS (Share Extension) استُبدلت بمداخل مشاركة أندرويد (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` للنصوص والروابط)، وتُمرَّر عبر نفس قناة الاتصال الأصلية (`com.yalkhodary.shaghal/native`)، فتصل الروابط المشتركة من YouTube وTikTok وInstagram والمتصفح إلى قائمة التنزيل بالطريقة نفسها.
+- **دمج واستخراج الصوت:** نداءات جسر AVFoundation الخاص بـ iOS تعمل على أندرويد عبر FFmpegKit (انظر `lib/services/native_bridge.dart`).
+- **الصور المصغّرة للفيديو:** كانت تعتمد على حزمة `video_thumbnail` المهجورة (التي تعطّل بناؤها مع Gradle الحديث بسبب `jcenter()`)، فاستُبدلت باستخراج الإطارات عبر FFmpeg المدمج أصلًا في التطبيق (`lib/services/thumbnails.dart`) — إطار JPEG عند الثانية الأولى تقريبًا وبعرض أقصى 360px، ويعمل أيضًا مع mkv وwebm وavi.
+- **التشغيل في الخلفية:** عبر `audio_service` مع خدمة أمامية مخصّصة لتشغيل الوسائط، ونشاط التطبيق يرث `AudioServiceActivity`.
+- **البناء والتوقيع:** ضبط خطوات بناء أندرويد (انظر قسم «البناء من المصدر») وتوقيع الإصدار الرسمي بمفتاح ثابت.
+
+## البناء من المصدر
+
+هيكل أندرويد (Scaffold) **يُولَّد** وقت البناء ولا يُحفظ في المستودع (بنفس أسلوب مشروع الأصل):
 
 ```bash
-bash tooling/setup_android.sh   # decode icon, flutter create, apply port
+bash tooling/setup_android.sh   # فكّ الأيقونة، flutter create، تطبيق تعديلات أندرويد
 flutter pub get
-dart run flutter_launcher_icons # original icon -> Android launcher icons
+dart run flutter_launcher_icons # الأيقونة الأصلية -> أيقونات مشغّل أندرويد
 flutter build apk --release
 ```
 
-GitHub Actions (`.github/workflows/build-apk.yml`) runs exactly these steps
-on every push to `main` and publishes the APK as an artifact and a Release.
+وتوجد أيقونة التطبيق الأصلية (1024×1024) محفوظة بصيغة base64 في `assets/icon/icon.png.b64` لتصل سليمة عبر أدوات النصوص، ويفكّها سكربت الإعداد بايتًا ببايت قبل البناء.
 
-The app icon is stored as `assets/icon/icon.png.b64` (base64 of the original
-1024×1024 PNG) so it survives text-only tooling; the setup script decodes it
-byte-identically before building.
+**البناء التلقائي:** يعمل GitHub Actions عبر [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) (ببيئة Flutter stable وJava 17) عند كل دفع إلى فرع `main`، فينفّذ الخطوات نفسها وينشر الـ APK في Artifacts وفي Releases. أدوات الضبط الخاصة بأندرويد موجودة في مجلد [`tooling/`](tooling/) (منها `setup_android.sh` و`MainActivity.kt` وسكربتا ترقيع Gradle والمانيفست).
 
-## Build fixes
+## ملاحظات تقنية
 
-- **video_thumbnail removed (run #1 failure).** `video_thumbnail 0.5.6` is
-  unmaintained and its Android `build.gradle` calls `jcenter()`, which was
-  removed from modern Gradle, so project evaluation failed with
-  "Could not find method jcenter()". Video frame thumbnails are now
-  extracted with the FFmpeg the app already bundles
-  (`ffmpeg_kit_flutter_new`, see `lib/services/thumbnails.dart`) — same
-  behaviour (JPEG frame at ~1s, max width 360), and it also covers
-  mkv/webm/avi, which the old iOS path could not thumbnail.
+| البند | القيمة |
+|---|---|
+| اسم الحزمة (applicationId) | `com.ahmed.shaghal` |
+| اسم التطبيق | Shaghal - شغّل |
+| الإصدار | 1.0.0+1 |
+| أقل إصدار أندرويد | 7.0 (API 24) |
+| معمارية الإصدار الرسمي v1.0.0 | arm64-v8a فقط |
+| حجم الإصدار الرسمي | 77.6 MB (بسبب مكتبات libmpv/FFmpeg المدمجة) |
+| التوقيع | مفتاح إصدار ثابت للإصدار الرسمي v1.0.0؛ بنايات CI التجريبية قد تستخدم مفتاح البناء الافتراضي |
 
-## Signing
+## الترخيص
 
-No fixed signing key is configured yet: the APK is signed with the default
-key generated for the generated scaffold's release build (debug key
-fallback by Flutter template). It installs directly, but a fixed keystore
-should be added before distributing updates, otherwise future builds cannot
-upgrade an installed copy.
+هذا المشروع منشور بترخيص **MIT** — النص الكامل في ملف [LICENSE](LICENSE).
+
+- حقوق نشر الكود الأصلي: © 2026 **Youssef Alkhodary** — صاحب مشروع Shaghal الأصلي.
+- نسخة أندرويد المعدّلة (الترتيب والبناء والنقل): **أحمد (ahmedking2005)**، وتظل خاضعة لترخيص MIT نفسه ولحقوق المؤلف الأصلي.
+
+يحق لك بموجب الترخيص استخدام الكود ونسخه وتعديله ونشره، بشرط الإبقاء على إشعار حقوق النشر ونص الترخيص في كل النسخ.
+
+---
+
+## In English (brief)
+
+**Shaghal – شغّل** is a Liquid Glass audio/video player, downloader and batch converter built with Flutter. This repository is the **Android port** of the original iOS app [Shaghal](https://github.com/UserJoo9/Shaghal) by **Youssef Alkhodary** (MIT License), with the original UI, themes, glass backgrounds and icon preserved unchanged; only the platform layer was adapted (Android share intents, FFmpegKit bridge, FFmpeg-based thumbnails). Download the signed arm64 build (`Shaghal.apk`, 77.6 MB, Android 7+) from the [v1.0.0 release](https://github.com/ahmedking2005/Shaghal-Android/releases/tag/v1.0.0). Licensed under MIT — see [LICENSE](LICENSE); original copyright © 2026 Youssef Alkhodary.
