@@ -45,6 +45,17 @@ The app icon is stored as `assets/icon/icon.png.b64` (base64 of the original
 1024×1024 PNG) so it survives text-only tooling; the setup script decodes it
 byte-identically before building.
 
+## Build fixes
+
+- **video_thumbnail removed (run #1 failure).** `video_thumbnail 0.5.6` is
+  unmaintained and its Android `build.gradle` calls `jcenter()`, which was
+  removed from modern Gradle, so project evaluation failed with
+  "Could not find method jcenter()". Video frame thumbnails are now
+  extracted with the FFmpeg the app already bundles
+  (`ffmpeg_kit_flutter_new`, see `lib/services/thumbnails.dart`) — same
+  behaviour (JPEG frame at ~1s, max width 360), and it also covers
+  mkv/webm/avi, which the old iOS path could not thumbnail.
+
 ## Signing
 
 No fixed signing key is configured yet: the APK is signed with the default
