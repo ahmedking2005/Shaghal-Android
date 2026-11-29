@@ -34,8 +34,15 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
   /// مدموجة ومتشال منها التكرار بالمسار (ملف التطبيق له الأولوية).
   Future<List<MediaItem>> _scan() async {
     final root = await libraryRootPath();
-    final own = await compute(scanDirectory, root);
-    final device = await _scanDevice(root);
+    // الفحصان مستقلين تمامًا (ملفات فولدر التطبيق + وسائط الجهاز من
+    // MediaStore) فبيشتغلوا بالتوازي بدل ما زمن فحص الإقلاع يبقى
+    // مجموع زمن الاتنين؛ الدمج بعدهم زي ما هو.
+    final results = await Future.wait<List<MediaItem>>([
+      compute(scanDirectory, root),
+      _scanDevice(root),
+    ]);
+    final own = results[0];
+    final device = results[1];
     if (device.isEmpty) return own;
     final byPath = <String, MediaItem>{for (final i in own) i.path: i};
     for (final i in device) {
@@ -283,10 +290,20 @@ final stringsProvider = Provider<S>((ref) => S(ref.watch(langProvider)));
 
 // ───────────────────────── المظهر ─────────────────────────
 
-/// ملف إعدادات صغير (نص واحد) في مجلد التطبيق.
-Future<File> _prefFile(String name) async {
+Future<Directory>? _supportDirFuture;
+
+Future<Directory> _resolveSupportDir() async {
   final d = await getApplicationSupportDirectory();
   await d.create(recursive: true);
+  return d;
+}
+
+/// ملف إعدادات صغير (نص واحد) في مجلد التطبيق. مسار مجلد الدعم بيتحلّ
+/// مرة واحدة وبيتخزّن: saveState بتاعة المشغّل بتتنادى كل ٤ ثواني أثناء
+/// التشغيل (وغير أحداث القايمة/التشغيل)، وكانت بتعيد استدعاء المنصة
+/// وإنشاء المجلد في كل مرة على الفاضي.
+Future<File> _prefFile(String name) async {
+  final d = await (_supportDirFuture ??= _resolveSupportDir());
   return File(p.join(d.path, name));
 }
 
@@ -395,11 +412,18 @@ const _monthsEn = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+/// نمط تقسيم الأرقام/النصوص للمقارنة الطبيعية — بيتبني مرة واحدة بس.
+/// كان بيتبني جوّه naturalCompare نفسها، والفرز بيستدعي المقارنة
+/// O(n log n) مرة، فكانت كل عملية فرز لمكتبة كبيرة تعيد تجميع النمط
+/// آلاف المرات على خيط الواجهة.
+final _naturalPartsRe = RegExp(r'(\d+|\D+)');
+
 /// مقارنة طبيعية: "track 2" قبل "track 10".
 int naturalCompare(String a, String b) {
-  final re = RegExp(r'(\d+|\D+)');
-  final pa = re.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
-  final pb = re.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+  final pa =
+      _naturalPartsRe.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
+  final pb =
+      _naturalPartsRe.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
   for (var i = 0; i < pa.length && i < pb.length; i++) {
     final nx = int.tryParse(pa[i]);
     final ny = int.tryParse(pb[i]);

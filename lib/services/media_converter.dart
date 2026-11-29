@@ -168,6 +168,7 @@ class ConverterNotifier extends Notifier<List<ConvertTask>> {
   ) async {
     final durationMs = await _probeDurationMs(task.sourcePath);
     final done = Completer<void>();
+    var lastPercent = -1;
 
     final session = await FFmpegKit.executeWithArgumentsAsync(
       args,
@@ -189,7 +190,15 @@ class ConverterNotifier extends Notifier<List<ConvertTask>> {
       (stats) {
         if (durationMs > 0) {
           final prog = (stats.getTime() / durationMs).clamp(0.0, 0.99);
-          _update(task.id, (t) => t.copyWith(progress: prog));
+          // إحصائيات FFmpeg بتوصل بمعدل عالٍ جدًا وكل _update بيبني قايمة
+          // مهام جديدة فبيعاد بناء صفحة المحوّل كاملة؛ فبنبعت التقدّم بس
+          // لما النسبة المئوية الصحيحة تتغيّر فعلًا (الشريط بيتحرك بخطوات
+          // ١٪ وده غير ملحوظ بصريًا).
+          final percent = (prog * 100).floor();
+          if (percent != lastPercent) {
+            lastPercent = percent;
+            _update(task.id, (t) => t.copyWith(progress: prog));
+          }
         }
       },
     );
