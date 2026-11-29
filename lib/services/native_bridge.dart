@@ -167,8 +167,80 @@ class NativeBridge {
     }
   }
 
+  // ───────────── وسائط الجهاز (أندرويد): إذن + فحص MediaStore ─────────────
+
+  /// هل إذن الوصول لوسائط الجهاز ممنوح؟ (READ_MEDIA_AUDIO/VIDEO أو
+  /// READ_EXTERNAL_STORAGE على النسخ الأقدم). false على أي منصة تانية.
+  Future<bool> hasMediaPermission() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hasMediaPermission') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// بيطلب إذن الوسائط من المستخدم وبيرجّع النتيجة النهائية.
+  Future<bool> requestMediaPermission() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('requestMediaPermission') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// كل ملفات الصوت والفيديو على الجهاز، كل ملف مع فولدره الحقيقي.
+  /// قايمة فاضية لو الإذن مش ممنوح أو على منصة غير أندرويد.
+  Future<List<DeviceMediaEntry>> queryDeviceMedia() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw =
+          await _channel.invokeMethod<List<dynamic>>('queryDeviceMedia');
+      if (raw == null) return const [];
+      final out = <DeviceMediaEntry>[];
+      for (final e in raw) {
+        if (e is! Map) continue;
+        final path = e['path'];
+        if (path is! String || path.isEmpty) continue;
+        out.add(DeviceMediaEntry(
+          path: path,
+          folder: (e['folder'] as String?) ?? '',
+          size: (e['size'] as num?)?.toInt() ?? 0,
+          modifiedMs: (e['modifiedMs'] as num?)?.toInt() ?? 0,
+          isVideo: e['isVideo'] == true,
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   void dispose() {
     _linkSub?.cancel();
     _linkSub = null;
   }
+}
+
+/// ملف وسائط مكتشف على الجهاز نفسه (برّه فولدر التطبيق).
+class DeviceMediaEntry {
+  const DeviceMediaEntry({
+    required this.path,
+    required this.folder,
+    required this.size,
+    required this.modifiedMs,
+    required this.isVideo,
+  });
+
+  final String path;
+
+  /// الفولدر الحقيقي على الجهاز، نسبي من جذر وحدة التخزين
+  /// (ملفات الجذر نفسها بتتجمّع تحت اسم الوحدة).
+  final String folder;
+  final int size;
+  final int modifiedMs;
+  final bool isVideo;
 }

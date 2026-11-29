@@ -18,6 +18,7 @@ import '../models/media_item.dart';
 import '../services/importer.dart' as importer;
 import '../services/importer.dart' show ImportResult;
 import '../services/library_scanner.dart';
+import '../services/native_bridge.dart';
 import '../services/thumbnails.dart';
 
 // ───────────────────────── المكتبة ─────────────────────────
@@ -29,8 +30,47 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
   @override
   Future<List<MediaItem>> build() => _scan();
 
-  Future<List<MediaItem>> _scan() async =>
-      compute(scanDirectory, await libraryRootPath());
+  /// المكتبة = ملفات فولدر التطبيق + وسائط الجهاز المكتشفة تلقائيًا،
+  /// مدموجة ومتشال منها التكرار بالمسار (ملف التطبيق له الأولوية).
+  Future<List<MediaItem>> _scan() async {
+    final root = await libraryRootPath();
+    final own = await compute(scanDirectory, root);
+    final device = await _scanDevice(root);
+    if (device.isEmpty) return own;
+    final byPath = <String, MediaItem>{for (final i in own) i.path: i};
+    for (final i in device) {
+      byPath.putIfAbsent(i.path, () => i);
+    }
+    return byPath.values.toList();
+  }
+
+  /// وسائط الجهاز نفسه (أندرويد): المزيكا والفيديوهات اللي على الجهاز
+  /// برّه فولدر التطبيق، بفولدراتها الحقيقية. بتتطلب إذن الوصول للوسائط؛
+  /// من غيره المكتبة بتفضل شغّالة بملفات التطبيق بس.
+  Future<List<MediaItem>> _scanDevice(String appRoot) async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      var granted = await NativeBridge.instance.hasMediaPermission();
+      if (!granted) {
+        granted = await NativeBridge.instance.requestMediaPermission();
+      }
+      if (!granted) return const [];
+      final entries = await NativeBridge.instance.queryDeviceMedia();
+      return [
+        for (final e in entries)
+          if (!e.path.startsWith(appRoot))
+            MediaItem(
+              path: e.path,
+              folder: e.folder,
+              modified: DateTime.fromMillisecondsSinceEpoch(e.modifiedMs),
+              size: e.size,
+              isVideo: e.isVideo,
+            ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
 
   Future<void> refresh() async {
     state = const AsyncLoading();
@@ -58,13 +98,20 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
   }
 
   /// يحذف ملف نهائياً من الجهاز ويحدّث الحالة والمفضلة والمشغّل فوراً.
+  /// لو الحذف نفسه فشل (ملف وسائط على الجهاز مش مملوك للتطبيق مثلاً)
+  /// بيرمي StateError من غير ما يلمس الحالة، والواجهة بتبلّغ المستخدم.
   Future<void> deleteItem(MediaItem item) async {
-    await ref.read(playerProvider).onFileDeleted(item.path);
-    await ref.read(favoritesProvider.notifier).removeKey(favKey(item));
     final f = File(item.path);
     if (await f.exists()) {
-      await f.delete();
+      try {
+        await f.delete();
+      } catch (_) {
+        // هنعرف من وجود الملف لسه تحت إن الحذف ما تمّش.
+      }
+      if (await f.exists()) throw StateError('delete_failed');
     }
+    await ref.read(playerProvider).onFileDeleted(item.path);
+    await ref.read(favoritesProvider.notifier).removeKey(favKey(item));
     final cur = state.value;
     if (cur != null) {
       state = AsyncData(cur.where((x) => x.path != item.path).toList());
@@ -93,7 +140,12 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
         await src.rename(newPath);
       } on FileSystemException {
         await src.copy(newPath);
-        await src.delete();
+        try {
+          await src.delete();
+        } catch (_) {
+          // ملف جهاز مش مملوك للتطبيق: النسخة وصلت المكتبة والأصل
+          // هيفضل مكانه وهيظهر في فحص الجهاز الجاي كعنصر جهاز.
+        }
       }
 
       final newItem = MediaItem(

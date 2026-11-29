@@ -21,7 +21,6 @@ import 'artwork.dart';
 import 'converter_page.dart';
 import 'download_page.dart';
 import 'glass.dart';
-import 'legal_page.dart';
 import 'now_playing.dart';
 
 sealed class _Row {}
@@ -865,8 +864,8 @@ Widget _emptyMessage(BuildContext context, S s) => Center(
         padding: const EdgeInsets.all(32),
         child: Text(
           s.t(
-            'مفيش ملفات هنا.\nدوس على ⋯ فوق ← استيراد ملفات أو فولدر عشان تضيف ميديا.',
-            'No files here.\nTap ⋯ above → Import files or folder to add media.',
+            'مفيش ملفات هنا.\nالتطبيق بيفحص جهازك تلقائيًا وبيضيف أي مزيكا أو فيديو يلاقيه، متقسّمين بفولدراتهم زي ما هم على الجهاز.\nلو لسه مش شايف ملفاتك، اسمح للتطبيق بالوصول للوسائط أو حدّث من قايمة ⋯.',
+            'No files here.\nThe app automatically scans your device and adds any music or videos it finds, grouped by their folders as they are on the device.\nIf your files are still missing, allow media access or refresh from the ⋯ menu.',
           ),
           textAlign: TextAlign.center,
           style: TextStyle(height: 1.7, color: context.fg70),
@@ -1386,10 +1385,8 @@ class _SectionList extends ConsumerWidget {
           padding: const EdgeInsets.all(32),
           child: Text(
             s.t(
-              'مفيش ملفات لسه.\nانقل ملفاتك من تطبيق «الملفات» ← على iPhone ← Shaghal '
-                  'وبعدها اضغط تحديث. الفولدرات هتتحفظ زي ما هي.',
-              'No files yet.\nMove your files from the Files app → On My iPhone → Shaghal, '
-                  'then tap Refresh. Folders are kept as they are.',
+              'مفيش ملفات لسه.\nأي مزيكا أو فيديو على جهازك هيظهر هنا تلقائيًا، متقسّم بفولدراته زي ما هو على الجهاز بالظبط.',
+              'No files yet.\nAny music or videos on your device will appear here automatically, grouped by their folders exactly as they are on the device.',
             ),
             textAlign: TextAlign.center,
             style: TextStyle(height: 1.7, color: context.fg70),
@@ -1486,8 +1483,20 @@ Future<void> _deleteItemConfirmed(
   MediaItem item,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
-  await ref.read(libraryProvider.notifier).deleteItem(item);
-  _toast(messenger, s.t('تم حذف ${item.name}', 'Deleted ${item.name}'));
+  try {
+    await ref.read(libraryProvider.notifier).deleteItem(item);
+    _toast(messenger, s.t('تم حذف ${item.name}', 'Deleted ${item.name}'));
+  } catch (_) {
+    // الحذف ما تمّش على الجهاز (صلاحيات وسائط الجهاز) — نبلّغ ونرجّع الصف.
+    _toast(
+      messenger,
+      s.t(
+        'تعذّر حذف ${item.name} من الجهاز',
+        'Could not delete ${item.name} from the device',
+      ),
+    );
+    await ref.read(libraryProvider.notifier).refresh();
+  }
 }
 
 Future<void> _moveItemsToFolder(
@@ -2486,18 +2495,6 @@ class _SettingsBody extends ConsumerWidget {
                 }
                 ctrl.dispose();
               },
-            ),
-          ],
-        ),
-        _SettingsGroup(
-          title: s.t('حول', 'About'),
-          children: [
-            _NavRow(
-              icon: Icons.description_outlined,
-              label: s.t('شروط الخدمة', 'Terms of Service'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const TermsPage()),
-              ),
             ),
           ],
         ),
