@@ -26,4 +26,9 @@ cp tooling/MainActivity.kt android/app/src/main/kotlin/com/ahmed/shaghal/MainAct
 # 4) Manifest: label, permissions, share intent filters, audio_service.
 python3 tooling/patch_manifest.py android/app/src/main/AndroidManifest.xml
 
+# 5) Gradle: disable release lint — the lint tool itself crashes on the
+#    webview_flutter_android module under the current AGP (run #2 failure:
+#    :webview_flutter_android:lintVitalAnalyzeRelease NoSuchMethodError).
+python3 tooling/patch_gradle.py android
+
 echo "Android scaffold ready."
