@@ -5,10 +5,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../core/media_formats.dart';
 
@@ -27,17 +28,41 @@ Future<Uint8List?> _extractAudioCover(String path) async {
 }
 
 Future<Uint8List?> _videoFrame(String path) async {
+  // Android port: video_thumbnail 0.5.6 is unmaintained and its Android
+  // build.gradle uses jcenter(), removed from modern Gradle, which broke
+  // the whole release build. Extract the frame with the FFmpeg that the
+  // app already bundles (ffmpeg_kit_flutter_new) instead — same behaviour
+  // (JPEG frame at ~1s, max width 360) and it also covers mkv/webm/avi.
+  Directory? tmp;
   try {
-    // AVFoundation على iOS بيدعم mp4/mov/m4v؛ mkv/avi/webm بترجع null ونعرض بديل.
-    return await VideoThumbnail.thumbnailData(
-      video: path,
-      imageFormat: ImageFormat.JPEG,
-      maxWidth: 360,
-      quality: 75,
-      timeMs: 1000,
-    );
+    tmp = await Directory.systemTemp.createTemp('shaghal_thumb');
+    final out = p.join(tmp.path, 'frame.jpg');
+    final session = await FFmpegKit.executeWithArguments([
+      '-y',
+      '-ss',
+      '1',
+      '-i',
+      path,
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=360:-2',
+      '-q:v',
+      '3',
+      out,
+    ]);
+    final rc = await session.getReturnCode();
+    if (!ReturnCode.isSuccess(rc)) return null;
+    final f = File(out);
+    if (!await f.exists()) return null;
+    final bytes = await f.readAsBytes();
+    return bytes.isEmpty ? null : bytes;
   } catch (_) {
     return null;
+  } finally {
+    try {
+      await tmp?.delete(recursive: true);
+    } catch (_) {}
   }
 }
 
