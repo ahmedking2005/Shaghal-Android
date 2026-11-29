@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -99,6 +102,180 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
   static const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
   int _rateIndex = 2;
 
+  // أوضاع ملاءمة الفيديو: احتواء (الافتراضي) ← ملء الشاشة (قصّ) ← تمدّد.
+  // بتمر لـ Video(fit:) في media_kit_video 1.3.1 (متحقق منها في مصدر الحزمة).
+  static const _fits = [BoxFit.contain, BoxFit.cover, BoxFit.fill];
+  int _fitIndex = 0;
+
+  // وضع ملء الشاشة: الفيديو لوحده على الشاشة كلها من غير أي علامة،
+  // والتحكمات مخفية افتراضيًا وبتظهر باللمس وبتختفي لوحدها بعد ٣ ثواني.
+  bool _fullscreen = false;
+  bool _fsControls = false;
+  Timer? _fsHideTimer;
+
+  // اسم وضع الملاءمة بيومض لحظيًا بعد التبديل وبعدين يختفي.
+  String? _fitFlash;
+  Timer? _fitFlashTimer;
+
+  String _fitName(S s) => switch (_fits[_fitIndex]) {
+        BoxFit.cover => s.t('ملء الشاشة', 'Fill screen'),
+        BoxFit.fill => s.t('تمدّد', 'Stretch'),
+        _ => s.t('احتواء', 'Contain'),
+      };
+
+  void _cycleFit(S s) {
+    setState(() => _fitIndex = (_fitIndex + 1) % _fits.length);
+    _fitFlashTimer?.cancel();
+    setState(() => _fitFlash = _fitName(s));
+    _fitFlashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _fitFlash = null);
+    });
+    if (_fullscreen) _pokeFsControls();
+  }
+
+  Future<void> _enterFullscreen() async {
+    setState(() {
+      _fullscreen = true;
+      _fsControls = false;
+    });
+    // إخفاء كامل لواجهة النظام (شريط الحالة والتنقّل) + قفل أفقي.
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  Future<void> _exitFullscreen() async {
+    _fsHideTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _fullscreen = false;
+        _fsControls = false;
+      });
+    }
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations(const []);
+  }
+
+  // إظهار تحكمات ملء الشاشة مؤقتًا؛ أي تفاعل بيجدّد مهلة الإخفاء (٣ ثواني).
+  void _pokeFsControls() {
+    _fsHideTimer?.cancel();
+    if (!_fsControls) setState(() => _fsControls = true);
+    _fsHideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _fullscreen) setState(() => _fsControls = false);
+    });
+  }
+
+  void _toggleFsControls() {
+    if (_fsControls) {
+      _fsHideTimer?.cancel();
+      setState(() => _fsControls = false);
+    } else {
+      _pokeFsControls();
+    }
+  }
+
+  @override
+  void dispose() {
+    _fsHideTimer?.cancel();
+    _fitFlashTimer?.cancel();
+    if (_fullscreen) {
+      // الصفحة اتقفلت واحنا في ملء الشاشة: رجّع واجهة النظام والاتجاهات.
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(const []);
+    }
+    super.dispose();
+  }
+
+  Widget _fitFlashBadge() {
+    return Center(
+      child: Glass(
+        radius: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        child: Text(
+          _fitFlash!,
+          style: TextStyle(
+            color: context.fg,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // عرض ملء الشاشة: بنرجع الشجرة دي بدل الصفحة العادية، فالـ Video بتاع
+  // الصفحة العادية بيتمسح منها ومفيش غير Video واحد مربوط بالـ controller
+  // في أي لحظة — مفيش تعارض على نفس VideoController. الخلفية سودا والفيديو
+  // من الحافة للحافة بوضع الملاءمة المختار، والتحكمات فوقه بتظهر وتختفي.
+  Widget _fullscreenBody(PlayerController ctrl, bool playing, S s) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleFsControls,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Video(
+            controller: ctrl.video,
+            controls: NoVideoControls,
+            fit: _fits[_fitIndex],
+          ),
+          AnimatedOpacity(
+            opacity: _fsControls ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 250),
+            child: IgnorePointer(
+              ignoring: !_fsControls,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GlassIconButton(
+                            icon: Icons.aspect_ratio_rounded,
+                            size: 46,
+                            iconSize: 24,
+                            onPressed: () => _cycleFit(s),
+                          ),
+                          const SizedBox(width: 10),
+                          GlassIconButton(
+                            icon: Icons.fullscreen_exit_rounded,
+                            size: 46,
+                            iconSize: 26,
+                            onPressed: _exitFullscreen,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Center(
+                      child: GlassIconButton(
+                        icon: playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 76,
+                        iconSize: 42,
+                        tint: const Color(0xFF0A84FF),
+                        onPressed: () {
+                          ctrl.player.playOrPause();
+                          _pokeFsControls();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_fitFlash != null) _fitFlashBadge(),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = ref.watch(playerProvider);
@@ -108,6 +285,25 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     final s = ref.watch(stringsProvider);
     final isFav = item != null &&
         ref.watch(favoritesProvider.select((f) => f.contains(favKey(item))));
+
+    // ملء الشاشة: الفيديو لوحده على الشاشة كلها، وزر الرجوع بيخرج منه
+    // بدل ما يقفل صفحة المشغّل.
+    if (_fullscreen) {
+      if (item?.isVideo ?? false) {
+        return Rtl(
+          child: PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) => _exitFullscreen(),
+            child: Scaffold(
+              backgroundColor: Colors.black,
+              body: _fullscreenBody(ctrl, playing, s),
+            ),
+          ),
+        );
+      }
+      // العنصر الحالي مبقاش فيديو (أغنية تالية مثلًا): اخرج من ملء الشاشة.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _exitFullscreen());
+    }
 
     return Rtl(child: Scaffold(
       body: GlassBackground(
@@ -139,6 +335,22 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                       ),
                       const SizedBox(width: 12),
                     ],
+                    if (item?.isVideo ?? false) ...[
+                      GlassIconButton(
+                        icon: Icons.aspect_ratio_rounded,
+                        size: 46,
+                        iconSize: 24,
+                        onPressed: () => _cycleFit(s),
+                      ),
+                      const SizedBox(width: 10),
+                      GlassIconButton(
+                        icon: Icons.fullscreen_rounded,
+                        size: 46,
+                        iconSize: 26,
+                        onPressed: _enterFullscreen,
+                      ),
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Text(
                         item?.name ?? '',
@@ -155,12 +367,19 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                 const SizedBox(height: 16),
                 Expanded(
                   child: (item?.isVideo ?? false)
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: Video(
-                            controller: ctrl.video,
-                            controls: NoVideoControls,
-                          ),
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(24),
+                              child: Video(
+                                controller: ctrl.video,
+                                controls: NoVideoControls,
+                                fit: _fits[_fitIndex],
+                              ),
+                            ),
+                            if (_fitFlash != null) _fitFlashBadge(),
+                          ],
                         )
                       : (item == null
                           ? const SizedBox.shrink()
