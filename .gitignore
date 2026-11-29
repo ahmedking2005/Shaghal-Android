@@ -1,0 +1,7 @@
+# Generated during CI setup (see tooling/setup_android.sh)
+/android/
+/build/
+/assets/icon/icon.png
+/_scaffold/
+.dart_tool/
+.flutter-plugins-dependencies
