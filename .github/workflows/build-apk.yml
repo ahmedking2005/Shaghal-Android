@@ -37,13 +37,13 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Build release APK
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --split-per-abi
         
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Shaghal-Android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -51,5 +51,5 @@ jobs:
         with:
           tag_name: v1.0.0-build${{ github.run_number }}
           name: Shaghal Android v1.0.0 (build ${{ github.run_number }})
-          files: build/app/outputs/flutter-apk/app-release.apk
+          files: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           fail_on_unmatched_files: true
