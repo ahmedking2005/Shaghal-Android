@@ -34,6 +34,34 @@ ROOT_KTS_BLOCK = """
 // Shaghal port: disable lintVital tasks in all subprojects — the lint
 // tool itself crashes on some plugin modules (NoSuchMethodError in
 // lint checks infrastructure, e.g. :webview_flutter_android under AGP 9).
+// NOTE (run #4 fix): no afterEvaluate wrapper — some subprojects are
+// already evaluated when this block runs ("Cannot run
+// Project.afterEvaluate(Action) when the project is already
+// evaluated"). tasks.configureEach is a lazy registration that applies
+// when each task is created, so it is safe without afterEvaluate.
+subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital")) {
+            enabled = false
+        }
+    }
+}
+"""
+ROOT_GROOVY_BLOCK = """
+// Shaghal port: disable lintVital tasks in all subprojects (see above).
+// No afterEvaluate wrapper — see the Kotlin DSL note (run #4 fix).
+subprojects {
+    tasks.configureEach {
+        if (it.name.startsWith("lintVital")) {
+            it.enabled = false
+        }
+    }
+}
+"""
+OLD_KTS_BLOCK = """
+// Shaghal port: disable lintVital tasks in all subprojects — the lint
+// tool itself crashes on some plugin modules (NoSuchMethodError in
+// lint checks infrastructure, e.g. :webview_flutter_android under AGP 9).
 subprojects {
     afterEvaluate {
         tasks.configureEach {
@@ -44,7 +72,7 @@ subprojects {
     }
 }
 """
-ROOT_GROOVY_BLOCK = """
+OLD_GROOVY_BLOCK = """
 // Shaghal port: disable lintVital tasks in all subprojects (see above).
 subprojects {
     afterEvaluate {
@@ -80,14 +108,26 @@ def patch_app_module(android_dir: pathlib.Path) -> str:
 
 
 def patch_root(android_dir: pathlib.Path) -> str:
-    for name, block in (
-        ("build.gradle.kts", ROOT_KTS_BLOCK),
-        ("build.gradle", ROOT_GROOVY_BLOCK),
+    for name, block, old_block in (
+        ("build.gradle.kts", ROOT_KTS_BLOCK, OLD_KTS_BLOCK),
+        ("build.gradle", ROOT_GROOVY_BLOCK, OLD_GROOVY_BLOCK),
     ):
         f = android_dir / name
         if f.exists():
             text = f.read_text(encoding="utf-8")
+            if old_block.strip() in text:
+                # Upgrade a scaffold patched by the run-#4 (broken)
+                # version: swap the afterEvaluate block for the new one.
+                f.write_text(text.replace(old_block.strip(), block.strip()),
+                             encoding="utf-8")
+                return f"{f}: lintVital block upgraded (afterEvaluate removed)"
             if "lintVital" in text and "Shaghal port" in text:
+                # Match the actual call, not the word: the new block's
+                # comment mentions afterEvaluate in prose.
+                if "afterEvaluate {" in text:
+                    raise SystemExit(
+                        f"ERROR: {f} has a Shaghal lintVital block with "
+                        "afterEvaluate in an unrecognised shape; fix manually")
                 return f"{f}: already patched"
             f.write_text(text.rstrip() + "\n" + block, encoding="utf-8")
             return f"{f}: lintVital subproject tasks disabled"
