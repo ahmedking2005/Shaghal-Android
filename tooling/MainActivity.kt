@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -34,6 +36,10 @@ import java.util.Locale
  * `hasMediaPermission` / `requestMediaPermission` / `queryDeviceMedia`
  * read the device's own music and videos from MediaStore so the library
  * can group them by their real folders on the device.
+ *
+ * And the fullscreen player's side gestures:
+ * `getScreenBrightness` / `setScreenBrightness` read and set this
+ * activity window's own brightness (never the system setting).
  */
 class MainActivity : AudioServiceActivity() {
 
@@ -57,6 +63,11 @@ class MainActivity : AudioServiceActivity() {
                 "hasMediaPermission" -> result.success(hasMediaPermission())
                 "requestMediaPermission" -> requestMediaPermission(result)
                 "queryDeviceMedia" -> queryDeviceMedia(result)
+                "getScreenBrightness" -> result.success(currentScreenBrightness())
+                "setScreenBrightness" -> {
+                    setScreenBrightness((call.arguments as? Number)?.toDouble())
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -325,6 +336,43 @@ class MainActivity : AudioServiceActivity() {
         } else {
             if (rel.isEmpty()) label else "$label/$rel"
         }
+    }
+
+    // ───────────────────── سطوع نافذة النشاط (إيماءة ملء الشاشة) ─────────────────────
+
+    /**
+     * السطوع الفعّال الحالي 0..1: تجاوز النافذة لو مضبوط، وإلا قيمة
+     * النظام من Settings.System. أي خطأ بيرجّع 0.5 كقيمة آمنة.
+     */
+    private fun currentScreenBrightness(): Double {
+        val override = window.attributes.screenBrightness
+        if (override >= 0f) return override.toDouble()
+        return try {
+            val sys = Settings.System.getInt(
+                contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                128
+            )
+            (sys / 255.0).coerceIn(0.0, 1.0)
+        } catch (e: Exception) {
+            0.5
+        }
+    }
+
+    /**
+     * بيضبط سطوع نافذة النشاط دي بس (window-local): قيمة 0..1 مستوى،
+     * وقيمة سالبة (أو null) بترجّعها لمتابعة النظام
+     * (BRIGHTNESS_OVERRIDE_NONE) فبقية التطبيق والنظام ما يتأثروش —
+     * وده اللي بيحصل عند الخروج من ملء الشاشة.
+     */
+    private fun setScreenBrightness(value: Double?) {
+        val attrs = window.attributes
+        attrs.screenBrightness = when {
+            value == null || value < 0 ->
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            else -> value.coerceIn(0.0, 1.0).toFloat()
+        }
+        window.attributes = attrs
     }
 
     companion object {

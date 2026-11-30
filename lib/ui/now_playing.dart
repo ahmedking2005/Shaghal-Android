@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../services/native_bridge.dart';
 import '../state/providers.dart';
 import 'artwork.dart';
 import 'glass.dart';
@@ -117,6 +118,16 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
   String? _fitFlash;
   Timer? _fitFlashTimer;
 
+  // إيماءات جانبية في ملء الشاشة بس: سحب رأسي على النصف اليمين = صوت
+  // (media_kit setVolume 0..100)، وعلى النصف الشمال = سطوع نافذة النشاط
+  // (قناة النيتيف؛ بيرجع لمتابعة النظام عند الخروج). المؤشر الجانبي
+  // بيظهر أثناء السحب ويفضل ثانية واحدة بعد رفع الصباع.
+  bool _sideIsVolume = true;
+  double _sideLevel = 0;
+  bool _sideShow = false;
+  Timer? _sideHideTimer;
+  double? _brightness; // آخر سطوع معروف 0..1 (بيتقرأ عند دخول ملء الشاشة)
+
   String _fitName(S s) => switch (_fits[_fitIndex]) {
         BoxFit.cover => s.t('ملء الشاشة', 'Fill screen'),
         BoxFit.fill => s.t('تمدّد', 'Stretch'),
@@ -164,6 +175,11 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
       _fullscreen = true;
       _fsControls = false;
     });
+    // اقرأ السطوع الفعّال الحالي عشان إيماءة الشمال تبدأ من المستوى
+    // الحقيقي بدل ما تقفز لقيمة مفترضة.
+    NativeBridge.instance.getScreenBrightness().then((v) {
+      if (v != null) _brightness = v;
+    });
     // إخفاء كامل لواجهة النظام (شريط الحالة والتنقّل).
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     await _applyFsOrientation();
@@ -177,6 +193,10 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
 
   Future<void> _exitFullscreen() async {
     _fsHideTimer?.cancel();
+    _sideHideTimer?.cancel();
+    _sideShow = false;
+    // سطوع الإيماءة محلي على نافذة ملء الشاشة: رجّعه لمتابعة النظام.
+    NativeBridge.instance.setScreenBrightness(-1);
     if (mounted) {
       setState(() {
         _fullscreen = false;
@@ -185,6 +205,13 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     }
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     await SystemChrome.setPreferredOrientations(const []);
+  }
+
+  // سحب شريط الوقت في ملء الشاشة: بداية السحب بتوقف مؤقت الإخفاء عشان
+  // التحكمات ما تختفيش من تحت صباع المستخدم، ونهاية السحب بترجّعه.
+  void _pauseFsHide() {
+    _fsHideTimer?.cancel();
+    if (_fullscreen && !_fsControls) setState(() => _fsControls = true);
   }
 
   // إظهار تحكمات ملء الشاشة مؤقتًا؛ أي تفاعل بيجدّد مهلة الإخفاء (٣ ثواني).
@@ -205,14 +232,61 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     }
   }
 
+  // بداية سحب جانبي: النصف اللي بدأ منه السحب بيحدد هو صوت ولا سطوع،
+  // والمؤشر بيظهر بالمستوى الحالي الحقيقي. اللمسة من غير سحب بتفضل
+  // onTap (تبديل التحكمات) — منافسة الإيماءات في فلاتر بتحسمها لصالح
+  // السحب أول ما الحركة تعدّي حد اللمس، فالسحب مش بيبدّل التحكمات.
+  void _sideDragStart(DragStartDetails d, PlayerController ctrl) {
+    final w = MediaQuery.of(context).size.width;
+    _sideIsVolume = d.globalPosition.dx >= w / 2;
+    _sideHideTimer?.cancel();
+    final level = _sideIsVolume
+        ? ctrl.player.state.volume / 100.0
+        : (_brightness ?? 0.5);
+    setState(() {
+      _sideLevel = level.clamp(0.0, 1.0).toDouble();
+      _sideShow = true;
+    });
+  }
+
+  void _sideDragUpdate(DragUpdateDetails d, PlayerController ctrl) {
+    if (!_sideShow) return;
+    final h = MediaQuery.of(context).size.height;
+    if (h <= 0) return;
+    // ارتفاع الشاشة كله = المدى كله (0 ← 100%).
+    final frac = -d.delta.dy / h;
+    if (_sideIsVolume) {
+      final v =
+          (ctrl.player.state.volume + frac * 100).clamp(0.0, 100.0).toDouble();
+      ctrl.player.setVolume(v);
+      setState(() => _sideLevel = v / 100.0);
+    } else {
+      final b = ((_brightness ?? _sideLevel) + frac).clamp(0.0, 1.0).toDouble();
+      _brightness = b;
+      NativeBridge.instance.setScreenBrightness(b);
+      setState(() => _sideLevel = b);
+    }
+  }
+
+  // رفع الصباع: المؤشر يفضل ثانية وبعدين يختفي لوحده.
+  void _sideDragEnd() {
+    _sideHideTimer?.cancel();
+    _sideHideTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => _sideShow = false);
+    });
+  }
+
   @override
   void dispose() {
     _fsHideTimer?.cancel();
     _fitFlashTimer?.cancel();
+    _sideHideTimer?.cancel();
     if (_fullscreen) {
-      // الصفحة اتقفلت واحنا في ملء الشاشة: رجّع واجهة النظام والاتجاهات.
+      // الصفحة اتقفلت واحنا في ملء الشاشة: رجّع واجهة النظام والاتجاهات
+      // وسطوع النافذة لمتابعة النظام.
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations(const []);
+      NativeBridge.instance.setScreenBrightness(-1);
     }
     super.dispose();
   }
@@ -233,14 +307,110 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     );
   }
 
+  // مؤشر جانبي زجاجي لإيماءات السحب: أيقونة + مسار مستوى بيتملى من
+  // تحت + النسبة. مكانه على نفس جهة الإيماءة (صوت يمين، سطوع شمال)،
+  // وبيظهر أثناء السحب وثانية بعده بس. مش تفاعلي خالص.
+  Widget _sideIndicator() {
+    final isVol = _sideIsVolume;
+    final icon = isVol
+        ? (_sideLevel <= 0
+            ? Icons.volume_off_rounded
+            : _sideLevel < 0.5
+                ? Icons.volume_down_rounded
+                : Icons.volume_up_rounded)
+        : Icons.brightness_6_rounded;
+    final level = _sideLevel.clamp(0.0, 1.0).toDouble();
+    return Positioned(
+      top: 0,
+      bottom: 0,
+      left: isVol ? null : 18,
+      right: isVol ? 18 : null,
+      child: Center(
+        child: IgnorePointer(
+          child: AnimatedOpacity(
+            opacity: _sideShow ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 200),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Glass(
+                radius: 22,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 20, color: context.fg),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: 6,
+                      height: 110,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: context.fg24,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: 110 * level,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: context.fg,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${(level * 100).round()}%',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: context.fg70,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // عرض ملء الشاشة: بنرجع الشجرة دي بدل الصفحة العادية، فالـ Video بتاع
   // الصفحة العادية بيتمسح منها ومفيش غير Video واحد مربوط بالـ controller
   // في أي لحظة — مفيش تعارض على نفس VideoController. الخلفية سودا والفيديو
   // من الحافة للحافة بوضع الملاءمة المختار، والتحكمات فوقه بتظهر وتختفي.
   Widget _fullscreenBody(PlayerController ctrl, bool playing, S s) {
+    // السابق/التالي بيظهروا بس لو فيه سابق/تالي فعلًا في قايمة التشغيل
+    // الحالية (media_kit PlayerState.playlist: medias + index — متحقق
+    // منها في مصدر الحزمة 1.2.6). الـ index هو ترتيب التشغيل الفعلي
+    // اللي previous/next بيشتغلوا عليه، فالشرط مطابق لسلوك الزرين نفسه.
+    final pl = ctrl.player.state.playlist;
+    final hasPrev = pl.index > 0;
+    final hasNext = pl.index < pl.medias.length - 1;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleFsControls,
+      // سحب رأسي = إيماءة جانبية (صوت يمين / سطوع شمال). فلاتر بيحسم
+      // المنافسة: اللمسة النظيفة onTap، والحركة الرأسية اللي تعدّي حد
+      // اللمس سحب — فنهاية السحب مش بتبدّل التحكمات.
+      onVerticalDragStart: (d) => _sideDragStart(d, ctrl),
+      onVerticalDragUpdate: (d) => _sideDragUpdate(d, ctrl),
+      onVerticalDragEnd: (_) => _sideDragEnd(),
+      onVerticalDragCancel: _sideDragEnd,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -290,18 +460,74 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                         ],
                       ),
                     ),
+                    // المنتصف: سابق (لو فيه) — تشغيل/إيقاف — تالي (لو فيه).
                     Center(
-                      child: GlassIconButton(
-                        icon: playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 76,
-                        iconSize: 42,
-                        tint: const Color(0xFF0A84FF),
-                        onPressed: () {
-                          ctrl.player.playOrPause();
-                          _pokeFsControls();
-                        },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (hasPrev) ...[
+                            GlassIconButton(
+                              icon: Icons.skip_previous_rounded,
+                              size: 54,
+                              iconSize: 30,
+                              onPressed: () {
+                                ctrl.player.previous();
+                                _pokeFsControls();
+                              },
+                            ),
+                            const SizedBox(width: 22),
+                          ],
+                          GlassIconButton(
+                            icon: playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 76,
+                            iconSize: 42,
+                            tint: const Color(0xFF0A84FF),
+                            onPressed: () {
+                              ctrl.player.playOrPause();
+                              _pokeFsControls();
+                            },
+                          ),
+                          if (hasNext) ...[
+                            const SizedBox(width: 22),
+                            GlassIconButton(
+                              icon: Icons.skip_next_rounded,
+                              size: 54,
+                              iconSize: 30,
+                              onPressed: () {
+                                ctrl.player.next();
+                                _pokeFsControls();
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    // شريط الوقت تحت: نفس كبسولة الزجاج ونفس _SeekBody
+                    // بتاعة المشغّل العادي، فالتقديم والترجيع بيشتغلوا
+                    // من غير ما نخرج من ملء الشاشة. بداية السحب بتوقف
+                    // مؤقت الإخفاء ونهايته بترجّعه.
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      // ماصّ سحب رأسي فاضي حوالين الكبسولة: أي سحب رأسي
+                      // يبدأ فوق شريط الوقت نفسه ما يتحولش لإيماءة
+                      // صوت/سطوع (سحب الشريط نفسه أفقي وبيعدّي عادي).
+                      child: GestureDetector(
+                        onVerticalDragStart: (_) {},
+                        onVerticalDragUpdate: (_) {},
+                        onVerticalDragEnd: (_) {},
+                        child: Glass(
+                          radius: 28,
+                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                          child: _SeekBody(
+                            onSeekStart: _pauseFsHide,
+                            onSeekEnd: _pokeFsControls,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -310,6 +536,7 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
             ),
           ),
           if (_fitFlash != null) _fitFlashBadge(),
+          _sideIndicator(),
         ],
       ),
     );
@@ -561,7 +788,13 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
 /// الشريط والأوقات لوحدهم عشان تحديث الموضع (كل أجزاء من الثانية) ما يعيدش بناء
 /// باقي الصفحة والزجاج النيتيف، وده كان من أسباب الرعشة.
 class _SeekBody extends ConsumerStatefulWidget {
-  const _SeekBody();
+  const _SeekBody({this.onSeekStart, this.onSeekEnd});
+
+  /// بداية/نهاية سحب الشريط: في ملء الشاشة بيتحكموا في مؤقت إخفاء
+  /// التحكمات (بداية السحب بتوقفه ونهايته بترجّعه)؛ في المشغّل
+  /// العادي بيبقوا null فالسلوك ما بيتغيرش.
+  final VoidCallback? onSeekStart;
+  final VoidCallback? onSeekEnd;
 
   @override
   ConsumerState<_SeekBody> createState() => _SeekBodyState();
@@ -596,10 +829,12 @@ class _SeekBodyState extends ConsumerState<_SeekBody> {
             value: value,
             min: 0,
             max: max,
+            onChangeStart: (_) => widget.onSeekStart?.call(),
             onChanged: (v) => setState(() => _drag = v),
             onChangeEnd: (v) {
               ctrl.player.seek(Duration(milliseconds: v.round()));
               setState(() => _drag = null);
+              widget.onSeekEnd?.call();
             },
           ),
         ),

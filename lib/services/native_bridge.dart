@@ -219,6 +219,29 @@ class NativeBridge {
     }
   }
 
+  // ───────────── سطوع الشاشة (أندرويد): إيماءة ملء الشاشة في المشغّل ─────────────
+
+  /// السطوع الفعّال الحالي 0..1: تجاوز نافذة النشاط لو مضبوط، وإلا
+  /// سطوع النظام. null على أي منصة تانية أو عند أي خطأ.
+  Future<double?> getScreenBrightness() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<double>('getScreenBrightness');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// بيضبط سطوع نافذة النشاط دي بس (مش سطوع النظام): 0..1 مستوى،
+  /// وقيمة سالبة بترجّع النافذة لمتابعة النظام
+  /// (BRIGHTNESS_OVERRIDE_NONE) — بتتنادى عند الخروج من ملء الشاشة.
+  Future<void> setScreenBrightness(double value) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setScreenBrightness', value);
+    } catch (_) {}
+  }
+
   void dispose() {
     _linkSub?.cancel();
     _linkSub = null;
