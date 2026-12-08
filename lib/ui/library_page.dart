@@ -1198,9 +1198,9 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
                     await ref
                         .read(playerProvider)
                         .playQueue(downloadTracks, row.queueIndex);
-                    if (row.item.isVideo && context.mounted) {
-                      openFullPlayer(context);
-                    }
+                    // أي عنصر بيتلعب بيفتح المشغّل الكامل (فيديو أو صوت)
+                    // — طلب أحمد v1.0.5: مفيش تشغيل في الخلفية بس.
+                    if (context.mounted) openFullPlayer(context);
                   },
                 ),
               );
@@ -1214,7 +1214,8 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
                 item: item,
                 onTap: () async {
                   await ref.read(playerProvider).playQueue(tracks, t);
-                  if (item.isVideo && context.mounted) openFullPlayer(context);
+                  // أي عنصر بيتلعب بيفتح المشغّل الكامل (فيديو أو صوت).
+                  if (context.mounted) openFullPlayer(context);
                 },
               ),
             );
@@ -1513,9 +1514,8 @@ class _SectionList extends ConsumerWidget {
               onTap: () async {
                 final c = ref.read(playerProvider);
                 await c.playQueue(queue, row.queueIndex);
-                if (row.item.isVideo && context.mounted) {
-                  openFullPlayer(context);
-                }
+                // أي عنصر بيتلعب بيفتح المشغّل الكامل (فيديو أو صوت).
+                if (context.mounted) openFullPlayer(context);
               },
             ),
         };
@@ -2315,7 +2315,8 @@ class _FavoritesBody extends ConsumerWidget {
               item: t.item,
               onTap: () async {
                 await ref.read(playerProvider).playQueue(queue, t.queueIndex);
-                if (t.item.isVideo && context.mounted) openFullPlayer(context);
+                // أي عنصر بيتلعب بيفتح المشغّل الكامل (فيديو أو صوت).
+                if (context.mounted) openFullPlayer(context);
               },
             );
           },
