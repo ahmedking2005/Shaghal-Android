@@ -309,6 +309,11 @@ class MainActivity : AudioServiceActivity() {
         const val REQ_PIP_NEXT = 103
         const val REQ_PIP_FF = 104
         const val REQ_PIP_REW = 105
+
+        // ثوابت كانت في companion object تاني منفصل (دمج — أندرويد/Kotlin
+        // بيسمح بـ companion object واحد بس في الكلاس).
+        private val URL_REGEX = Regex("""https?://[^\s<>"']+""")
+        private const val REQ_MEDIA_PERMS = 9911
     }
 
     /**
@@ -737,10 +742,5 @@ class MainActivity : AudioServiceActivity() {
             else -> value.coerceIn(0.0, 1.0).toFloat()
         }
         window.attributes = attrs
-    }
-
-    companion object {
-        private val URL_REGEX = Regex("""https?://[^\s<>"']+""")
-        private const val REQ_MEDIA_PERMS = 9911
     }
 }
