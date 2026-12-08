@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:path/path.dart' as p;
 
+import '../models/media_item.dart';
 import '../services/native_bridge.dart';
 import '../state/providers.dart';
 import 'artwork.dart';
@@ -33,6 +35,36 @@ void openFullPlayer(BuildContext context) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => const FullPlayerPage(),
+    ),
+  );
+}
+
+/// صف في ورقة التفاصيل: عنوان خافت بعرض ثابت + قيمة بتتلف لأسطر لو طويلة.
+Widget _detailRow(BuildContext context, String label, String value) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 100,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.fg54,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ],
     ),
   );
 }
@@ -67,7 +99,9 @@ class MiniPlayer extends ConsumerWidget {
             Expanded(
               child: Text(
                 item.name,
-                maxLines: 1,
+                // سطرين في الشريط المصغّر: الاسم بيبان أكتر من غير ما
+                // الشريط يكسر (الأزرار والغلاف بيتمركزوا رأسيًا عادي).
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
@@ -142,6 +176,112 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
       if (mounted) setState(() => _fitFlash = null);
     });
     if (_fullscreen) _pokeFsControls();
+  }
+
+  /// ورقة تفاصيل الملف الحالي (من زرار ⓘ في الترويسة): الاسم الكامل
+  /// بالامتداد، النوع، الحجم، المدة، الدقة للفيديو، المجلد والمسار
+  /// الكامل، وآخر تعديل. أي قيمة مش معروفة لحظة الفتح بتظهر «—»
+  /// بدل قيمة غلط.
+  void _showDetails(BuildContext context, MediaItem item) {
+    final s = ref.read(stringsProvider);
+    final ctrl = ref.read(playerProvider);
+    final dur = ctrl.player.state.duration;
+    final w = ctrl.player.state.width;
+    final h = ctrl.player.state.height;
+    final hasRes = item.isVideo && w != null && h != null && w > 0 && h > 0;
+
+    String two(int n) => n.toString().padLeft(2, '0');
+    final m = item.modified;
+    final modified =
+        '${two(m.day)}/${two(m.month)}/${m.year} · ${two(m.hour)}:${two(m.minute)}';
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      builder: (ctx) => Rtl(
+        child: GlassSheet(
+          radius: 30,
+          child: SafeArea(
+            top: false,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: ctx.fg38,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      s.t('تفاصيل الملف', 'File details'),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _detailRow(
+                      ctx,
+                      s.t('الاسم', 'Name'),
+                      p.basename(item.path),
+                    ),
+                    _detailRow(
+                      ctx,
+                      s.t('النوع', 'Type'),
+                      '${item.isVideo ? s.t('فيديو', 'Video') : s.t('موسيقى', 'Music')} · ${item.ext}',
+                    ),
+                    _detailRow(
+                      ctx,
+                      s.t('الحجم', 'Size'),
+                      item.size > 0 ? formatSize(item.size) : '—',
+                    ),
+                    _detailRow(
+                      ctx,
+                      s.t('المدة', 'Duration'),
+                      dur > Duration.zero ? formatDuration(dur) : '—',
+                    ),
+                    if (item.isVideo)
+                      _detailRow(
+                        ctx,
+                        s.t('الدقة', 'Resolution'),
+                        hasRes ? '$w × $h' : '—',
+                      ),
+                    _detailRow(
+                      ctx,
+                      s.t('المجلد', 'Folder'),
+                      item.folder.isEmpty
+                          ? s.t('المجلد الرئيسي', 'Main folder')
+                          : item.folder,
+                    ),
+                    _detailRow(
+                      ctx,
+                      s.t('المسار الكامل', 'Full path'),
+                      item.path,
+                    ),
+                    _detailRow(
+                      ctx,
+                      s.t('آخر تعديل', 'Modified'),
+                      modified,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // اتجاه ملء الشاشة بيتبع شكل الفيديو نفسه: الطولي يفضل عمودي والعرضي
@@ -578,7 +718,9 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                // الرجوع دايماً على الشمال (زي iOS وسحب الحافة)، والعنوان بيتبع اتجاه اللغة
+                // الرجوع دايماً على الشمال (زي iOS وسحب الحافة)، والأزرار
+                // في صف لوحده والعنوان في صف تحته عشان ياخد مساحته كاملة
+                // ويتلف لحد ٣ أسطر من غير ما يضغط على الأزرار.
                 Row(
                   textDirection: TextDirection.ltr,
                   children: [
@@ -617,19 +759,31 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                       ),
                       const SizedBox(width: 12),
                     ],
-                    Expanded(
-                      child: Text(
-                        item?.name ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    const Spacer(),
+                    if (item != null)
+                      GlassIconButton(
+                        icon: Icons.info_outline_rounded,
+                        size: 46,
+                        iconSize: 24,
+                        onPressed: () => _showDetails(context, item),
                       ),
-                    ),
                   ],
                 ),
+                if (item != null) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      item.name,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Expanded(
                   child: (item?.isVideo ?? false)
