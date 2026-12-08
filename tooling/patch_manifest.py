@@ -106,6 +106,19 @@ def main(path):
     if activity is None:
         raise SystemExit("MainActivity not found in manifest")
 
+    # صورة داخل صورة (PiP): الفيديو الشغّال بيكمّل في نافذة عائمة لما
+    # المستخدم يسيب التطبيق. الدخول نفسه بيحصل من MainActivity
+    # (onUserLeaveHint) بشروط الأهلية اللي دارت بيبعتها.
+    activity.set(a("supportsPictureInPicture"), "true")
+    # دخول/خروج PiP بيبدّل حجم النافذة واتجاهها: من غير أعلام
+    # configChanges دي النشاط بيُعاد إنشاؤه وبيفقد حالة المشغّل.
+    # اللي بيولّده flutter create فيه معظمها أصلًا، فبنضيف الناقص بس.
+    cc_parts = [t for t in (activity.get(a("configChanges")) or "").split("|") if t]
+    for token in ("orientation", "screenSize", "smallestScreenSize", "screenLayout"):
+        if token not in cc_parts:
+            cc_parts.append(token)
+    activity.set(a("configChanges"), "|".join(cc_parts))
+
     have = set()
     for filt in activity.findall("intent-filter"):
         for act_el in filt.findall("action"):

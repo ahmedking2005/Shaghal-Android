@@ -19,6 +19,8 @@ class NativeBridge {
     void Function(List<String> urls) onSharedUrls, {
     void Function(String path)? onOpenFile,
     void Function()? onOpenFileError,
+    void Function(bool inPip)? onPipChanged,
+    void Function(String action)? onPipAction,
   }) async {
     if (_initialized) return;
     _initialized = true;
@@ -63,6 +65,14 @@ class NativeBridge {
           }
         } else if (call.method == 'onOpenFileError') {
           onOpenFileError?.call();
+        } else if (call.method == 'pipChanged') {
+          // دخول/خروج وضع صورة داخل صورة (PiP).
+          final arg = call.arguments;
+          if (arg is bool) onPipChanged?.call(arg);
+        } else if (call.method == 'pipAction') {
+          // زر من أزرار تحكم نافذة PiP (التالي/السابق/تشغيل/تقديم...).
+          final arg = call.arguments;
+          if (arg is String) onPipAction?.call(arg);
         }
       });
       try {
@@ -265,6 +275,33 @@ class NativeBridge {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('setScreenBrightness', value);
+    } catch (_) {}
+  }
+
+  // ───────────── صورة داخل صورة (PiP): أندرويد ─────────────
+
+  /// حالة PiP للناتيف: الأهلية (فيديو شغّال فعليًا من صفحة المشغّل
+  /// الكاملة) + حالة التشغيل ووجود سابق/تالي (بتتبني منها أزرار تحكم
+  /// نافذة PiP وأيقونة التشغيل/الإيقاف) + أبعاد الفيديو (نسبة العرض).
+  /// صفحة المشغّل بتناديها عند أي تغيّر وهي مركّبة بس.
+  Future<void> setPipState({
+    required bool eligible,
+    required bool playing,
+    required bool hasPrev,
+    required bool hasNext,
+    int width = 0,
+    int height = 0,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setPipState', {
+        'eligible': eligible,
+        'playing': playing,
+        'hasPrev': hasPrev,
+        'hasNext': hasNext,
+        'width': width,
+        'height': height,
+      });
     } catch (_) {}
   }
 

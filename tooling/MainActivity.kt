@@ -1,8 +1,16 @@
 package com.ahmed.shaghal
 
 import android.Manifest
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +21,9 @@ import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Rational
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -62,6 +72,24 @@ class MainActivity : AudioServiceActivity() {
     private var pendingOpenError = false
     private var lastOpenUri: String? = null
 
+    // ---- حالة صورة داخل صورة (PiP) ----
+    // دارت بيحدّثها من صفحة المشغّل الكاملة: مؤهّل ولا لأ (فيديو شغّال
+    // فعليًا، مش متوقّف ومش صوت بس) + أبعاد الفيديو لنسبة عرض النافذة.
+    @Volatile private var pipEligible = false
+    @Volatile private var pipWidth = 0
+    @Volatile private var pipHeight = 0
+    @Volatile private var pipPlaying = false
+    @Volatile private var pipHasPrev = false
+    @Volatile private var pipHasNext = false
+
+    /** أزرار نافذة PiP بتيجي بثّات من النظام؛ بنمرّر الأمر لدارت. */
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val cmd = intent?.getStringExtra(EXTRA_PIP_CMD) ?: return
+            channel?.invokeMethod("pipAction", cmd)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(
@@ -93,6 +121,29 @@ class MainActivity : AudioServiceActivity() {
                     pendingOpenError = false
                     result.success(err)
                 }
+                "setPipState" -> {
+                    // أهلية PiP من صفحة المشغّل: {eligible, playing,
+                    // hasPrev, hasNext, width, height}. لو إحنا جوه PiP
+                    // أصلًا بنعيد بناء الباراميترز فورًا عشان أيقونة
+                    // التشغيل/الإيقاف وأزرار السابق/التالي تتحدّث.
+                    val args = call.arguments as? Map<*, *>
+                    pipEligible = args?.get("eligible") as? Boolean ?: false
+                    pipPlaying = args?.get("playing") as? Boolean ?: false
+                    pipHasPrev = args?.get("hasPrev") as? Boolean ?: false
+                    pipHasNext = args?.get("hasNext") as? Boolean ?: false
+                    pipWidth = (args?.get("width") as? Number)?.toInt() ?: 0
+                    pipHeight = (args?.get("height") as? Number)?.toInt() ?: 0
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        isInPictureInPictureMode
+                    ) {
+                        try {
+                            setPictureInPictureParams(buildPipParams())
+                        } catch (e: Exception) {
+                            // تجاهل: الأزرار بتتحدّث مع الدخول الجاي.
+                        }
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -103,10 +154,30 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // مستقبِل أوامر أزرار PiP (بثّات PendingIntent بتاعتنا إحنا).
+        val pipFilter = IntentFilter().apply {
+            addAction(ACTION_PIP_PREVIOUS)
+            addAction(ACTION_PIP_TOGGLE)
+            addAction(ACTION_PIP_NEXT)
+            addAction(ACTION_PIP_FF)
+            addAction(ACTION_PIP_REW)
+        }
+        ContextCompat.registerReceiver(
+            this, pipActionReceiver, pipFilter, ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         // Make sure a cold-start share intent is buffered even if the
         // engine was configured before onCreate finished.
         handleShareIntent(intent, pushNow = false)
         handleOpenIntent(intent, pushNow = false)
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(pipActionReceiver)
+        } catch (e: Exception) {
+            // متسجّلش أصلًا — تجاهل.
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -114,6 +185,146 @@ class MainActivity : AudioServiceActivity() {
         setIntent(intent)
         handleShareIntent(intent, pushNow = true)
         handleOpenIntent(intent, pushNow = true)
+    }
+
+    /**
+     * المستخدم ساب التطبيق (زر الهوم / إيماءة لفوق) وفيه فيديو شغّال:
+     * بندخل PiP بدل ما التطبيق يختفي. الشروط: أهلية محدّثة من دارت
+     * (فيديو + تشغيل فعلي) وAPI 26+ (PiP مش موجود قبل كده؛ minSdk 24).
+     */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!pipEligible) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            enterPictureInPictureMode(buildPipParams())
+        } catch (e: Exception) {
+            // بعض واجهات الشركات بترفض الدخول أحيانًا — بنكمّل من غير PiP.
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // دارت بيخفي كل عناصر التحكم في وضع PiP ويرجّعها عند الخروج.
+        channel?.invokeMethod("pipChanged", isInPictureInPictureMode)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(): PictureInPictureParams {
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(pipAspectRatio())
+            .setActions(pipActions())
+            .build()
+    }
+
+    /**
+     * أزرار تحكم نافذة PiP (RemoteActions) — بتظهر لما المستخدم يلمس
+     * النافذة. الترتيب = أولوية العرض: أندرويد بيقتطع لحد أقصى عدد
+     * أزرار الجهاز بيسمح بيه (غالبًا 3)، فالأهم الأول: السابق،
+     * تشغيل/إيقاف (أيقونة بتعكس الحالة)، التالي، تقديم +10ث، ترجيع
+     * −10ث. مفيش سلايدر تقدّم: سطح PiP مش تفاعلي باللمس بتصميم
+     * أندرويد نفسه (حتى يوتيوب معندهوش).
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun pipActions(): List<RemoteAction> {
+        val actions = mutableListOf<RemoteAction>()
+        if (pipHasPrev) {
+            actions.add(
+                pipAction(
+                    ACTION_PIP_PREVIOUS, REQ_PIP_PREVIOUS,
+                    android.R.drawable.ic_media_previous, "Previous", "previous"
+                )
+            )
+        }
+        if (pipPlaying) {
+            actions.add(
+                pipAction(
+                    ACTION_PIP_TOGGLE, REQ_PIP_TOGGLE,
+                    android.R.drawable.ic_media_pause, "Pause", "toggle"
+                )
+            )
+        } else {
+            actions.add(
+                pipAction(
+                    ACTION_PIP_TOGGLE, REQ_PIP_TOGGLE,
+                    android.R.drawable.ic_media_play, "Play", "toggle"
+                )
+            )
+        }
+        if (pipHasNext) {
+            actions.add(
+                pipAction(
+                    ACTION_PIP_NEXT, REQ_PIP_NEXT,
+                    android.R.drawable.ic_media_next, "Next", "next"
+                )
+            )
+        }
+        actions.add(
+            pipAction(
+                ACTION_PIP_FF, REQ_PIP_FF,
+                android.R.drawable.ic_media_ff, "Forward 10 seconds", "seekForward"
+            )
+        )
+        actions.add(
+            pipAction(
+                ACTION_PIP_REW, REQ_PIP_REW,
+                android.R.drawable.ic_media_rew, "Back 10 seconds", "seekBack"
+            )
+        )
+        return actions
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun pipAction(
+        action: String,
+        requestCode: Int,
+        iconRes: Int,
+        title: String,
+        cmd: String
+    ): RemoteAction {
+        val intent = Intent(action)
+            .setPackage(packageName)
+            .putExtra(EXTRA_PIP_CMD, cmd)
+        val pending = PendingIntent.getBroadcast(
+            this, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes), title, title, pending
+        )
+    }
+
+    private companion object {
+        const val EXTRA_PIP_CMD = "pip_cmd"
+        const val ACTION_PIP_PREVIOUS = "com.ahmed.shaghal.PIP_PREVIOUS"
+        const val ACTION_PIP_TOGGLE = "com.ahmed.shaghal.PIP_TOGGLE"
+        const val ACTION_PIP_NEXT = "com.ahmed.shaghal.PIP_NEXT"
+        const val ACTION_PIP_FF = "com.ahmed.shaghal.PIP_FF"
+        const val ACTION_PIP_REW = "com.ahmed.shaghal.PIP_REW"
+        const val REQ_PIP_PREVIOUS = 101
+        const val REQ_PIP_TOGGLE = 102
+        const val REQ_PIP_NEXT = 103
+        const val REQ_PIP_FF = 104
+        const val REQ_PIP_REW = 105
+    }
+
+    /**
+     * نسبة العرض من أبعاد الفيديو الحقيقية، مقيّدة لنطاق أندرويد
+     * المسموح (تقريبًا من 1:2.39 لحد 2.39:1). من غير أبعاد معروفة
+     * بنرجع للافتراضي 16:9.
+     */
+    private fun pipAspectRatio(): Rational {
+        var w = pipWidth
+        var h = pipHeight
+        if (w <= 0 || h <= 0) {
+            w = 16
+            h = 9
+        }
+        val ratio = (w.toDouble() / h.toDouble()).coerceIn(0.41841, 2.39000)
+        return Rational((ratio * 1000).toInt().coerceAtLeast(1), 1000)
     }
 
     private fun handleShareIntent(intent: Intent?, pushNow: Boolean) {
