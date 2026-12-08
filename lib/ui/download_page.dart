@@ -780,9 +780,8 @@ class _DownloadTaskTile extends ConsumerWidget {
                     final idx = all.indexWhere((i) => i.path == task.outputPath);
                     if (idx >= 0) {
                       await ref.read(playerProvider).playQueue(all, idx);
-                      if (all[idx].isVideo && context.mounted) {
-                        openFullPlayer(context);
-                      }
+                      // التشغيل من هنا بيفتح المشغّل الكامل (فيديو أو صوت).
+                      if (context.mounted) openFullPlayer(context);
                     }
                   },
                   child: Text(s.t('تشغيل', 'Play')),
