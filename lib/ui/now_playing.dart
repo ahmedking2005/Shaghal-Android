@@ -416,6 +416,56 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     });
   }
 
+  // سحب أفقي = تقليب في الزمن (ملء الشاشة + المشغّل العادي للفيديو):
+  // بنفتكر موضع البداية، والإزاحة الأفقية بتتحول لفرق زمني — عرض
+  // الشاشة الكامل = ١٢٠ ثانية تقديم/ترجيع — والمؤشر الزجاجي بيعرض
+  // الهدف والفرق أثناء السحب، والتنفيذ الفعلي (seek) مرة واحدة بس
+  // عند رفع الصباع، مش أثناء السحب. الاتجاه فيزيائي: يمين = تقديم
+  // وشمال = ترجيع مهما كانت لغة الواجهة. فلاتر بيحسم المنافسة بين
+  // الأفقي والرأسي من أول حركة تعدّي حد اللمس، فالمائل بيروح لجهة
+  // واحدة بس، واللمسة النظيفة بتفضل تبديل تحكمات زي ما هي.
+  bool _scrubShow = false;
+  Duration _scrubStart = Duration.zero;
+  Duration _scrubTarget = Duration.zero;
+  Duration _scrubDuration = Duration.zero;
+  Timer? _scrubHideTimer;
+
+  void _scrubDragStart(DragStartDetails d, PlayerController ctrl) {
+    _scrubHideTimer?.cancel();
+    // إيقاف الإخفاء التلقائي لتحكمات ملء الشاشة أثناء التقليب.
+    _fsHideTimer?.cancel();
+    _scrubStart = ctrl.player.state.position;
+    _scrubDuration = ctrl.player.state.duration;
+    _scrubTarget = _scrubStart;
+    setState(() => _scrubShow = true);
+  }
+
+  void _scrubDragUpdate(DragUpdateDetails d) {
+    if (!_scrubShow) return;
+    final w = MediaQuery.of(context).size.width;
+    if (w <= 0) return;
+    final delta =
+        Duration(milliseconds: (d.delta.dx / w * 120000).round());
+    var t = _scrubTarget + delta;
+    if (t < Duration.zero) t = Duration.zero;
+    if (_scrubDuration > Duration.zero && t > _scrubDuration) {
+      t = _scrubDuration;
+    }
+    setState(() => _scrubTarget = t);
+  }
+
+  void _scrubDragEnd(PlayerController ctrl) {
+    if (_scrubShow && _scrubTarget != _scrubStart) {
+      ctrl.player.seek(_scrubTarget);
+    }
+    _scrubHideTimer?.cancel();
+    _scrubHideTimer = Timer(const Duration(milliseconds: 600), () {
+      if (mounted) setState(() => _scrubShow = false);
+    });
+    // في ملء الشاشة: رجّع مؤقّت الإخفاء التلقائي بعد التقليب.
+    if (_fullscreen) _pokeFsControls();
+  }
+
   // ---- صورة داخل صورة (PiP) ----
   // بنبعت للناتيف حالة الأهلية (فيديو شغّال فعليًا من الصفحة دي) +
   // حالة التشغيل ووجود سابق/تالي (بيتبني منها أزرار تحكم نافذة PiP)
@@ -465,6 +515,7 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     _fsHideTimer?.cancel();
     _fitFlashTimer?.cancel();
     _sideHideTimer?.cancel();
+    _scrubHideTimer?.cancel();
     // بره صفحة المشغّل مفيش PiP: بنلغي الأهلية عشان الخروج للتطبيق
     // من المكتبة ما يفتحش نافذة عائمة.
     NativeBridge.instance.setPipState(
@@ -580,6 +631,65 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     );
   }
 
+  // مؤشر التقليب الأفقي: حبّة زجاج في نص الشاشة فيها أيقونة اتجاه +
+  // «الهدف / المدة» + الفرق بإشارته (مثلًا ‎(+35s)‎). مش تفاعلي،
+  // وبيفضل ٦٠٠ms بعد رفع الصباع. الأرقام والاتجاهات LTR دايمًا
+  // لأنها فيزيائية (يمين = تقديم) مش معتمدة على لغة الواجهة.
+  Widget _scrubIndicator() {
+    final delta = _scrubTarget - _scrubStart;
+    final secs = delta.inSeconds.abs();
+    final sign = delta.isNegative ? '−' : '+';
+    final deltaText = secs < 60
+        ? '$sign${secs}s'
+        : '$sign${formatDuration(Duration(seconds: secs))}';
+    return Center(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _scrubShow ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 150),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Glass(
+              radius: 22,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    delta.isNegative
+                        ? Icons.fast_rewind_rounded
+                        : Icons.fast_forward_rounded,
+                    size: 20,
+                    color: context.fg,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${formatDuration(_scrubTarget)} / ${formatDuration(_scrubDuration)}',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: context.fg,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '($deltaText)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: context.fg70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // عرض ملء الشاشة: بنرجع الشجرة دي بدل الصفحة العادية، فالـ Video بتاع
   // الصفحة العادية بيتمسح منها ومفيش غير Video واحد مربوط بالـ controller
   // في أي لحظة — مفيش تعارض على نفس VideoController. الخلفية سودا والفيديو
@@ -603,6 +713,13 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
       onVerticalDragUpdate: (d) => _sideDragUpdate(d, ctrl),
       onVerticalDragEnd: (_) => _sideDragEnd(),
       onVerticalDragCancel: _sideDragEnd,
+      // سحب أفقي = تقليب في الزمن. الأفقي والرأسي بيتنافسوا في ساحة
+      // الإيماءات وأول جهة تعدّي حد اللمس بتكسب، فالسحب المائل مش
+      // بيشغّل الاتنين مع بعض.
+      onHorizontalDragStart: (d) => _scrubDragStart(d, ctrl),
+      onHorizontalDragUpdate: _scrubDragUpdate,
+      onHorizontalDragEnd: (_) => _scrubDragEnd(ctrl),
+      onHorizontalDragCancel: () => _scrubDragEnd(ctrl),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -729,6 +846,7 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
           ),
           if (_fitFlash != null) _fitFlashBadge(),
           _sideIndicator(),
+          _scrubIndicator(),
         ],
       ),
     );
@@ -858,19 +976,32 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
                 const SizedBox(height: 16),
                 Expanded(
                   child: (item?.isVideo ?? false)
-                      ? Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(24),
-                              child: Video(
-                                controller: ctrl.video,
-                                controls: NoVideoControls,
-                                fit: _fits[_fitIndex],
+                      // سحب أفقي على الفيديو = تقليب في الزمن، زي ملء
+                      // الشاشة بالظبط. مفيش إيماءات رأسية هنا أصلًا
+                      // فمفيش أي تعارض، ومفيش معالج لمس فاللمسات زي
+                      // ما هي.
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragStart: (d) =>
+                              _scrubDragStart(d, ctrl),
+                          onHorizontalDragUpdate: _scrubDragUpdate,
+                          onHorizontalDragEnd: (_) => _scrubDragEnd(ctrl),
+                          onHorizontalDragCancel: () => _scrubDragEnd(ctrl),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(24),
+                                child: Video(
+                                  controller: ctrl.video,
+                                  controls: NoVideoControls,
+                                  fit: _fits[_fitIndex],
+                                ),
                               ),
-                            ),
-                            if (_fitFlash != null) _fitFlashBadge(),
-                          ],
+                              if (_fitFlash != null) _fitFlashBadge(),
+                              _scrubIndicator(),
+                            ],
+                          ),
                         )
                       : (item == null
                           ? const SizedBox.shrink()
