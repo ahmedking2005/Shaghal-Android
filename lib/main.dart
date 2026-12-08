@@ -121,6 +121,32 @@ class _ShaghalAppState extends ConsumerState<ShaghalApp> {
         if (!mounted) return;
         ref.read(incomingOpenErrorProvider.notifier).bump();
       },
+      onPipChanged: (inPip) {
+        if (!mounted) return;
+        ref.read(pipModeProvider.notifier).set(inPip);
+      },
+      onPipAction: (action) {
+        // أزرار تحكم نافذة PiP بتنفّذ على نفس المشغّل.
+        if (!mounted) return;
+        final player = ref.read(playerProvider).player;
+        switch (action) {
+          case 'toggle':
+            player.playOrPause();
+          case 'next':
+            player.next();
+          case 'previous':
+            player.previous();
+          case 'seekForward':
+            final dur = player.state.duration;
+            var target = player.state.position + const Duration(seconds: 10);
+            if (dur > Duration.zero && target > dur) target = dur;
+            player.seek(target);
+          case 'seekBack':
+            var target = player.state.position - const Duration(seconds: 10);
+            if (target < Duration.zero) target = Duration.zero;
+            player.seek(target);
+        }
+      },
     );
   }
 

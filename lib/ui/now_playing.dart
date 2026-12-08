@@ -416,11 +416,63 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     });
   }
 
+  // ---- صورة داخل صورة (PiP) ----
+  // بنبعت للناتيف حالة الأهلية (فيديو شغّال فعليًا من الصفحة دي) +
+  // حالة التشغيل ووجود سابق/تالي (بيتبني منها أزرار تحكم نافذة PiP)
+  // + أبعاد الفيديو (لنسبة عرض النافذة). بيتبعت بس عند تغيّر فعلي.
+  bool _pipEligible = false;
+  bool _pipPlaying = false;
+  bool _pipHasPrev = false;
+  bool _pipHasNext = false;
+  int _pipW = -1;
+  int _pipH = -1;
+
+  void _syncPip(PlayerController ctrl, bool playing, MediaItem? item) {
+    final pl = ctrl.player.state.playlist;
+    final eligible = playing && (item?.isVideo ?? false);
+    final hasPrev = pl.index > 0;
+    final hasNext = pl.index < pl.medias.length - 1;
+    final w = ctrl.player.state.width ?? 0;
+    final h = ctrl.player.state.height ?? 0;
+    if (eligible == _pipEligible &&
+        playing == _pipPlaying &&
+        hasPrev == _pipHasPrev &&
+        hasNext == _pipHasNext &&
+        w == _pipW &&
+        h == _pipH) {
+      return;
+    }
+    _pipEligible = eligible;
+    _pipPlaying = playing;
+    _pipHasPrev = hasPrev;
+    _pipHasNext = hasNext;
+    _pipW = w;
+    _pipH = h;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NativeBridge.instance.setPipState(
+        eligible: eligible,
+        playing: playing,
+        hasPrev: hasPrev,
+        hasNext: hasNext,
+        width: w,
+        height: h,
+      );
+    });
+  }
+
   @override
   void dispose() {
     _fsHideTimer?.cancel();
     _fitFlashTimer?.cancel();
     _sideHideTimer?.cancel();
+    // بره صفحة المشغّل مفيش PiP: بنلغي الأهلية عشان الخروج للتطبيق
+    // من المكتبة ما يفتحش نافذة عائمة.
+    NativeBridge.instance.setPipState(
+      eligible: false,
+      playing: false,
+      hasPrev: false,
+      hasNext: false,
+    );
     if (_fullscreen) {
       // الصفحة اتقفلت واحنا في ملء الشاشة: رجّع واجهة النظام والاتجاهات
       // وسطوع النافذة لمتابعة النظام.
@@ -691,6 +743,25 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage> {
     final s = ref.watch(stringsProvider);
     final isFav = item != null &&
         ref.watch(favoritesProvider.select((f) => f.contains(favKey(item))));
+
+    // بنزامن حالة PiP مع الناتيف كل ما حالة التشغيل/العنصر تتغيّر.
+    _syncPip(ctrl, playing, item);
+
+    // وضع PiP: سطح الفيديو بس من الحافة للحافة — أندرويد نفسه بيرسم
+    // أزرار التحكم (RemoteActions) لما المستخدم يلمس النافذة، وملهاش
+    // سلايدر تقدم بتصميم النظام نفسه.
+    if (ref.watch(pipModeProvider) && (item?.isVideo ?? false)) {
+      return Rtl(
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Video(
+            controller: ctrl.video,
+            controls: NoVideoControls,
+            fit: _fits[_fitIndex],
+          ),
+        ),
+      );
+    }
 
     // ملء الشاشة: الفيديو لوحده على الشاشة كلها، وزر الرجوع بيخرج منه
     // بدل ما يقفل صفحة المشغّل.

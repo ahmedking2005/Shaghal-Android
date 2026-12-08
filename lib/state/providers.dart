@@ -832,6 +832,18 @@ final incomingOpenErrorProvider =
   IncomingOpenErrorNotifier.new,
 );
 
+/// هل التطبيق دلوقتي في وضع صورة داخل صورة (PiP)؟ الناتيف بيبلّغ
+/// (pipChanged) وصفحة المشغّل بتعرض سطح الفيديو بس في الوضع ده.
+class PipModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool v) => state = v;
+}
+
+final pipModeProvider =
+    NotifierProvider<PipModeNotifier, bool>(PipModeNotifier.new);
+
 /// فولدرات الصوت المتاحة في المكتبة (باستثناء Downloads).
 final audioFoldersProvider = Provider<List<String>>((ref) {
   final all = ref.watch(libraryProvider).value ?? const <MediaItem>[];
