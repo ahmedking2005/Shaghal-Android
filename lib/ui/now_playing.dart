@@ -31,12 +31,21 @@ String formatDuration(Duration d) {
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
 }
 
+bool _fullPlayerRouteOpen = false;
+
+/// بيفتح المشغّل الكامل قدام المستخدم. حارس ضد الفتح المكرر: لو المشغّل
+/// مفتوح أصلًا (أو لسه بيتفتح) أي استدعاء تاني بيعدّي — مفيش نسختين منه
+/// فوق بعض أبدًا، وبيتصفّر الحارس أول ما المشغّل يتقفل.
 void openFullPlayer(BuildContext context) {
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => const FullPlayerPage(),
-    ),
-  );
+  if (_fullPlayerRouteOpen) return;
+  _fullPlayerRouteOpen = true;
+  Navigator.of(context)
+      .push(
+        MaterialPageRoute<void>(
+          builder: (_) => const FullPlayerPage(),
+        ),
+      )
+      .whenComplete(() => _fullPlayerRouteOpen = false);
 }
 
 /// صف في ورقة التفاصيل: عنوان خافت بعرض ثابت + قيمة بتتلف لأسطر لو طويلة.
