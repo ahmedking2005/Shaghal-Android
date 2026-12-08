@@ -15,7 +15,11 @@ class NativeBridge {
   StreamSubscription<Uri>? _linkSub;
   bool _initialized = false;
 
-  Future<void> initShareListener(void Function(List<String> urls) onSharedUrls) async {
+  Future<void> initShareListener(
+    void Function(List<String> urls) onSharedUrls, {
+    void Function(String path)? onOpenFile,
+    void Function()? onOpenFileError,
+  }) async {
     if (_initialized) return;
     _initialized = true;
 
@@ -50,6 +54,15 @@ class NativeBridge {
           if (arg is String && arg.trim().isNotEmpty) {
             onSharedUrls([arg.trim()]);
           }
+        } else if (call.method == 'onOpenFile') {
+          // ملف اختار المستخدم يفتحه بشغّل من «افتح بـ» والتطبيق شغّال:
+          // النيتيف حلّه خلاص لمسار ملف حقيقي جاهز للتشغيل.
+          final arg = call.arguments;
+          if (arg is String && arg.trim().isNotEmpty) {
+            onOpenFile?.call(arg.trim());
+          }
+        } else if (call.method == 'onOpenFileError') {
+          onOpenFileError?.call();
         }
       });
       try {
@@ -61,6 +74,19 @@ class NativeBridge {
             .toList();
         if (urls.isNotEmpty) {
           onSharedUrls(urls);
+        }
+      } catch (_) {}
+      // ملف «افتح بـ» وصل قبل ما دارت يبقى جاهز (بداية باردة): النيتيف
+      // مخزّنه لحد ما نستهلكه هنا، والفشل مخزّن بنفس الطريقة.
+      try {
+        final openPath =
+            await _channel.invokeMethod<String>('consumePendingOpenFile');
+        if (openPath != null && openPath.trim().isNotEmpty) {
+          onOpenFile?.call(openPath.trim());
+        } else {
+          final openErr =
+              await _channel.invokeMethod<bool>('consumePendingOpenError');
+          if (openErr == true) onOpenFileError?.call();
         }
       } catch (_) {}
     }

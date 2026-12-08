@@ -806,6 +806,32 @@ final incomingShareUrlProvider =
   IncomingShareUrlNotifier.new,
 );
 
+/// ملف وسائط اتفتح من تطبيق تاني («افتح بـ» / ACTION_VIEW): مسار حقيقي
+/// جاهز للتشغيل، بيتلعب كعنصر لوحده من غير ما يدخل المكتبة نهائيًا.
+class IncomingOpenFileNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? path) => state = path;
+  void clear() => state = null;
+}
+
+final incomingOpenFileProvider =
+    NotifierProvider<IncomingOpenFileNotifier, String?>(
+  IncomingOpenFileNotifier.new,
+);
+
+/// عدّاد أخطاء فتح ملف خارجي — كل زيادة فيه بتطلّع رسالة للمستخدم.
+class IncomingOpenErrorNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final incomingOpenErrorProvider =
+    NotifierProvider<IncomingOpenErrorNotifier, int>(
+  IncomingOpenErrorNotifier.new,
+);
+
 /// فولدرات الصوت المتاحة في المكتبة (باستثناء Downloads).
 final audioFoldersProvider = Provider<List<String>>((ref) {
   final all = ref.watch(libraryProvider).value ?? const <MediaItem>[];

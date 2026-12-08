@@ -107,11 +107,21 @@ class _ShaghalAppState extends ConsumerState<ShaghalApp> {
   @override
   void initState() {
     super.initState();
-    NativeBridge.instance.initShareListener((urls) {
-      if (!mounted || urls.isEmpty) return;
-      ref.read(pendingSharesProvider.notifier).addUrls(urls);
-      ref.read(kindFilterProvider.notifier).set(KindFilter.download);
-    });
+    NativeBridge.instance.initShareListener(
+      (urls) {
+        if (!mounted || urls.isEmpty) return;
+        ref.read(pendingSharesProvider.notifier).addUrls(urls);
+        ref.read(kindFilterProvider.notifier).set(KindFilter.download);
+      },
+      onOpenFile: (path) {
+        if (!mounted) return;
+        ref.read(incomingOpenFileProvider.notifier).set(path);
+      },
+      onOpenFileError: () {
+        if (!mounted) return;
+        ref.read(incomingOpenErrorProvider.notifier).bump();
+      },
+    );
   }
 
   @override
