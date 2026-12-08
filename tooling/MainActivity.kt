@@ -3,6 +3,7 @@ package com.ahmed.shaghal
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -10,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
@@ -17,6 +19,8 @@ import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 /**
@@ -40,12 +44,23 @@ import java.util.Locale
  * And the fullscreen player's side gestures:
  * `getScreenBrightness` / `setScreenBrightness` read and set this
  * activity window's own brightness (never the system setting).
+ *
+ * And the "Open with" flow: ACTION_VIEW intents for video/audio files
+ * (the manifest filter is added by patch_manifest.py) are resolved to a
+ * real file path media_kit can play — content:// URIs are copied into
+ * the app cache with their original display name — and delivered over
+ * the same channel (`onOpenFile` push when running, or buffered for
+ * `consumePendingOpenFile` on cold start; failures via `onOpenFileError`
+ * / `consumePendingOpenError`).
  */
 class MainActivity : AudioServiceActivity() {
 
     private var channel: MethodChannel? = null
     private val pendingSharedUrls = mutableListOf<String>()
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingOpenFile: String? = null
+    private var pendingOpenError = false
+    private var lastOpenUri: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -68,11 +83,22 @@ class MainActivity : AudioServiceActivity() {
                     setScreenBrightness((call.arguments as? Number)?.toDouble())
                     result.success(null)
                 }
+                "consumePendingOpenFile" -> {
+                    val path = pendingOpenFile
+                    pendingOpenFile = null
+                    result.success(path)
+                }
+                "consumePendingOpenError" -> {
+                    val err = pendingOpenError
+                    pendingOpenError = false
+                    result.success(err)
+                }
                 else -> result.notImplemented()
             }
         }
-        // Intent that launched the app (cold start share).
+        // Intent that launched the app (cold start share / open-with).
         handleShareIntent(intent, pushNow = false)
+        handleOpenIntent(intent, pushNow = false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,12 +106,14 @@ class MainActivity : AudioServiceActivity() {
         // Make sure a cold-start share intent is buffered even if the
         // engine was configured before onCreate finished.
         handleShareIntent(intent, pushNow = false)
+        handleOpenIntent(intent, pushNow = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent, pushNow = true)
+        handleOpenIntent(intent, pushNow = true)
     }
 
     private fun handleShareIntent(intent: Intent?, pushNow: Boolean) {
@@ -123,6 +151,131 @@ class MainActivity : AudioServiceActivity() {
         }
         return out.distinct()
     }
+
+    // ───────────────────── «افتح بـ»: تشغيل ملف من تطبيق تاني ─────────────────────
+
+    /**
+     * بيعالج ACTION_VIEW: الملف اللي المستخدم اختار يفتحه بشغّل من
+     * قايمة «افتح بـ». الحل بيحصل على خيط خلفي لأن نسخ content:// ممكن
+     * يبقى كبير. البداية الباردة بتتخزّن لـ consumePendingOpenFile،
+     * والتطبيق الشغّال بياخدها فورًا بـ onOpenFile.
+     *
+     * إلغاء التكرار: البداية الباردة بتوصلنا مرتين (configureFlutterEngine
+     * وonCreate) بنفس الـ URI فبنتجاهل التانية؛ أما onNewIntent فهي فعل
+     * مستخدم جديد وبتتعالج دايمًا حتى لو نفس الملف.
+     */
+    private fun handleOpenIntent(intent: Intent?, pushNow: Boolean) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val key = uri.toString()
+        if (!pushNow && key == lastOpenUri) return
+        lastOpenUri = key
+        val mimeHint = intent.type
+        Thread {
+            val resolved = try {
+                resolveOpenUri(uri, mimeHint)
+            } catch (e: Exception) {
+                null
+            }
+            Handler(Looper.getMainLooper()).post {
+                if (resolved != null) {
+                    if (pushNow && channel != null) {
+                        channel?.invokeMethod("onOpenFile", resolved)
+                    } else {
+                        pendingOpenFile = resolved
+                    }
+                } else {
+                    if (pushNow && channel != null) {
+                        channel?.invokeMethod("onOpenFileError", null)
+                    } else {
+                        pendingOpenError = true
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** بيحوّل أي URI جاي من «افتح بـ» لمسار يقدر media_kit يشغّله. */
+    private fun resolveOpenUri(uri: Uri, mimeHint: String?): String? {
+        return when (uri.scheme) {
+            "file" -> uri.path?.takeIf { File(it).exists() }
+            // روابط مباشرة: media_kit بيشغّلها كما هي.
+            "http", "https" -> uri.toString()
+            "content" -> resolveContentUri(uri, mimeHint)
+            else -> null
+        }
+    }
+
+    private fun resolveContentUri(uri: Uri, mimeHint: String?): String? {
+        // مسار سريع: بعض المزوّدين (MediaStore) بيدّونا مسار الملف
+        // الحقيقي مباشرة فمش محتاجين نسخ.
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    val path = if (idx >= 0) c.getString(idx) else null
+                    if (!path.isNullOrEmpty() && File(path).exists()) return path
+                }
+            }
+        } catch (e: Exception) {
+            // مزوّد مش بيدعم العمود ده؛ بنكمّل لمسار النسخ المضمون.
+        }
+        // المسار المضمون: نسخ المحتوى لملف في كاش التطبيق بنفس الاسم
+        // والامتداد الأصليين (المنحة اللي جاية مع الـ URI بتكفي للقراءة).
+        val name = sanitizeFileName(
+            queryDisplayName(uri) ?: fallbackOpenName(uri, mimeHint)
+        )
+        val dir = File(cacheDir, "opened").apply { mkdirs() }
+        val out = File(dir, name)
+        val input = contentResolver.openInputStream(uri) ?: return null
+        input.use { ins ->
+            FileOutputStream(out).use { fos -> ins.copyTo(fos) }
+        }
+        return if (out.length() > 0) out.absolutePath else null
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) {
+                    c.getString(idx)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun fallbackOpenName(uri: Uri, mimeHint: String?): String {
+        val seg = uri.lastPathSegment?.substringAfterLast('/')
+        if (!seg.isNullOrBlank() && seg.contains('.')) return seg
+        val mime = mimeHint ?: try {
+            contentResolver.getType(uri)
+        } catch (e: Exception) {
+            null
+        }
+        val rawExt = when {
+            mime == null -> ""
+            mime.startsWith("video/") -> mime.removePrefix("video/")
+            mime.startsWith("audio/") -> mime.removePrefix("audio/")
+            else -> ""
+        }
+        val ext = rawExt.replace(Regex("[^A-Za-z0-9]"), "")
+        return "opened_${System.currentTimeMillis()}." +
+            if (ext.isEmpty()) "media" else ext
+    }
+
+    private fun sanitizeFileName(name: String): String =
+        name.replace(Regex("[/\\\\]"), "_").ifBlank { "opened_file" }
 
     // ───────────────────── إذن الوسائط وفحص الجهاز ─────────────────────
 

@@ -6,6 +6,10 @@
   service (media playback), wake lock.
 - Share intent filters on MainActivity: ACTION_SEND / ACTION_SEND_MULTIPLE
   with text/plain (the Android equivalent of the iOS Share Extension).
+- "Open with" intent filter on MainActivity: ACTION_VIEW for file/content
+  URIs with video/* and audio/* mime types, so Shaghal appears in the
+  system chooser (file managers, galleries, downloads...) and the user
+  can set it as the default player ("Always"). BROWSABLE is not needed.
 - audio_service background service + media button receiver.
 """
 import sys
@@ -114,6 +118,19 @@ def main(path):
         filt.append(el("action", {"name": action}))
         filt.append(el("category", {"name": "android.intent.category.DEFAULT"}))
         filt.append(el("data", {"mimeType": "text/plain"}))
+        activity.append(filt)
+
+    # «افتح بـ» (Open with): ACTION_VIEW لأي ملف فيديو/صوت بيخلي شغّل
+    # يظهر في قايمة اختيار المشغّل ويقدر المستخدم يثبّته افتراضي.
+    # سمات <data> المتعددة بتندمج: scheme ∈ {file, content} × النوعين.
+    if "android.intent.action.VIEW" not in have:
+        filt = el("intent-filter")
+        filt.append(el("action", {"name": "android.intent.action.VIEW"}))
+        filt.append(el("category", {"name": "android.intent.category.DEFAULT"}))
+        filt.append(el("data", {"scheme": "file"}))
+        filt.append(el("data", {"scheme": "content"}))
+        filt.append(el("data", {"mimeType": "video/*"}))
+        filt.append(el("data", {"mimeType": "audio/*"}))
         activity.append(filt)
 
     tree.write(path, encoding="utf-8", xml_declaration=True)
