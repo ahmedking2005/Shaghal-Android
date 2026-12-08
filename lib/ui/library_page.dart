@@ -12,6 +12,7 @@ import 'package:liquid_design/liquid_design.dart'
         LiquidGlassStyle;
 import 'package:path/path.dart' as p;
 
+import '../core/media_formats.dart';
 import '../models/media_item.dart';
 import '../services/download_manager.dart';
 import '../services/importer.dart' show ImportResult;
@@ -22,6 +23,10 @@ import 'converter_page.dart';
 import 'download_page.dart';
 import 'glass.dart';
 import 'now_playing.dart';
+
+/// آخر عدّاد خطأ «افتح بـ» اتعرض للمستخدم (عشان الرسالة ما تتكررش مع
+/// كل إعادة بناء للصفحة الرئيسية).
+int _openErrorSeen = 0;
 
 sealed class _Row {}
 
@@ -49,6 +54,30 @@ class LibraryPage extends ConsumerWidget {
     final s = ref.watch(stringsProvider);
     final hasCurrent =
         ref.watch(currentItemProvider.select((v) => v.value != null));
+
+    // ملف اتفتح من «افتح بـ»: أول ما يوصل بنستهلكه بعد الفريم الحالي
+    // وبيتلعب لوحده وبيفتح المشغّل (القراءة من الحالة نفسها في الـ
+    // callback بتخلي أي جدولة مكررة من إعادة البناء تطلع فاضية).
+    if (ref.watch(incomingOpenFileProvider) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final path = ref.read(incomingOpenFileProvider);
+        if (path == null) return;
+        ref.read(incomingOpenFileProvider.notifier).clear();
+        if (context.mounted) _playExternalFile(context, ref, path);
+      });
+    }
+    final openErrCount = ref.watch(incomingOpenErrorProvider);
+    if (openErrCount != _openErrorSeen) {
+      _openErrorSeen = openErrCount;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) {
+          _toast(
+            ScaffoldMessenger.of(context),
+            s.t('مش قادر أفتح الملف ده', "Couldn't open that file"),
+          );
+        }
+      });
+    }
 
     return Rtl(child: Scaffold(
       body: GlassBackground(
@@ -831,6 +860,57 @@ Widget _scrollWatch(WidgetRef ref, Widget child) {
   );
 }
 
+/// بيشغّل ملف جاي من برّه التطبيق («افتح بـ») كعنصر لوحده: بيتبني له
+/// MediaItem من مساره (الحجم وآخر تعديل من نظام الملفات، والفولدر هو
+/// فولدره الحقيقي) وبيتلعب بقايمة من عنصر واحد وبيفتح المشغّل — من
+/// غير ما يدخل المكتبة نهائيًا. أي فشل بيطلّع رسالة وبيكمّل التطبيق
+/// عادي، مفيش انهيار.
+Future<void> _playExternalFile(
+  BuildContext context,
+  WidgetRef ref,
+  String path,
+) async {
+  final s = ref.read(stringsProvider);
+  MediaItem? item;
+  try {
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      // رابط مباشر من متصفح: مفيش ملف محلي، فالحجم/التاريخ مش معروفين.
+      item = MediaItem(
+        path: path,
+        folder: '',
+        modified: DateTime.now(),
+        size: 0,
+        isVideo: MediaFormats.isVideo(path) ?? true,
+      );
+    } else {
+      final st = await File(path).stat();
+      if (st.type != FileSystemEntityType.notFound) {
+        item = MediaItem(
+          path: path,
+          folder: p.dirname(path),
+          modified: st.modified,
+          size: st.size,
+          // امتداد مش معروف للمسح: بنجرّب كفيديو، وmpv هيشغّل اللي يقدر عليه.
+          isVideo: MediaFormats.isVideo(path) ?? true,
+        );
+      }
+    }
+  } catch (_) {
+    item = null;
+  }
+  if (item == null) {
+    if (context.mounted) {
+      _toast(
+        ScaffoldMessenger.of(context),
+        s.t('مش قادر أفتح الملف ده', "Couldn't open that file"),
+      );
+    }
+    return;
+  }
+  await ref.read(playerProvider).playQueue([item], 0);
+  if (context.mounted) openFullPlayer(context);
+}
+
 Future<void> _import(
   BuildContext context,
   S s,
@@ -1609,7 +1689,7 @@ Future<void> _showTrackActions(
                   const SizedBox(height: 12),
                   Text(
                     item.name,
-                    maxLines: 1,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                   ),
@@ -1928,7 +2008,7 @@ class _MultiSelectMoveSheetState extends ConsumerState<_MultiSelectMoveSheet> {
                         }),
                         title: Text(
                           item.name,
-                          maxLines: 1,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
@@ -2068,7 +2148,7 @@ class _TrackTile extends ConsumerWidget {
                 children: [
                   Text(
                     item.name,
-                    maxLines: 1,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
